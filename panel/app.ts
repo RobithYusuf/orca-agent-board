@@ -1,0 +1,972 @@
+// Panel glue: asks the worker for the board, keeps UI state, re-renders, and routes clicks.
+import type { BoardConfig, GitDiffSource, GitSummary, Snapshot } from '../src/protocol'
+import { newGitUi, type GitUi } from './git-view'
+import { installTips } from './gx-tips'
+import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type UiState, REPO_URL, normalizePrefs } from './view'
+
+const PREFS_KEY = 'ui'
+const HEARTBEAT_MS = 5000
+const CLOCK_MS = 30000
+
+const root = document.getElementById('app') as HTMLElement
+
+const state: UiState & { expanded: Set<string> } = {
+  snapshot: null,
+  query: '',
+  prefs: { ...DEFAULT_PREFS },
+  popover: null,
+  settings: false,
+  expanded: new Set(),
+  now: Date.now(),
+  error: null,
+  notice: null,
+  tidy: { phase: 'idle', changes: [] },
+  logOpen: false,
+  log: [],
+  advancedOpen: false,
+  colorPicker: null,
+  opening: null,
+  opened: null
+}
+
+let lastSnapshotJson = ''
+let pendingRender = false
+let gitListTop = 0
+let gitDiffScroll = { key: '', top: 0, left: 0 }
+
+function isEditing(): boolean {
+  const el = document.activeElement
+  return !!el && root.contains(el) && (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'text')
+}
+
+function paint(): void {
+  if (isEditing()) {
+    pendingRender = true
+    return
+  }
+  pendingRender = false
+  state.now = Date.now()
+  // Redraws replace the markup; starting the pulse at the clock's phase keeps it from jumping.
+  root.style.setProperty('--live-cycle', `${LIVE_CYCLE_MS}ms`)
+  root.style.setProperty('--live-phase', `-${state.now % LIVE_CYCLE_MS}ms`)
+  // Keep each column's own scroll and the focused control across a redraw.
+  const scrolls = new Map<string, number>()
+  root.querySelectorAll<HTMLElement>('[data-column] .column-body').forEach((el) => {
+    const key = el.parentElement?.dataset.column
+    if (key) scrolls.set(key, el.scrollTop)
+  })
+  const focused = document.activeElement as HTMLElement | null
+  // Focus comes back after a redraw for the keyboard and text boxes only: a button just clicked
+  // with the mouse would come back outlined, as if reached with Tab.
+  const keepFocus = focused && root.contains(focused) && (focused instanceof HTMLInputElement || focused.matches(':focus-visible'))
+  const focusKey = keepFocus ? focusSignature(focused) : null
+  // The search box is redrawn on every key; keep the caret where it was.
+  const caret = focused instanceof HTMLInputElement ? [focused.selectionStart, focused.selectionEnd] : null
+  // The git preview's list and its diff keep their own scroll too (the list's, across a diff).
+  const gitList = root.querySelector<HTMLElement>('[data-gx-scroll]')
+  if (gitList) gitListTop = gitList.scrollTop
+  const gitDiff = root.querySelector<HTMLElement>('.gx-diff-scroll')
+  if (gitDiff) gitDiffScroll = { key: state.git?.opened ?? '', top: gitDiff.scrollTop, left: gitDiff.scrollLeft }
+  root.innerHTML = render(state)
+  root.querySelectorAll<HTMLElement>('[data-column] .column-body').forEach((el) => {
+    const key = el.parentElement?.dataset.column
+    if (key && scrolls.has(key)) el.scrollTop = scrolls.get(key)!
+  })
+  const newList = root.querySelector<HTMLElement>('[data-gx-scroll]')
+  if (newList) newList.scrollTop = gitListTop
+  const newDiff = root.querySelector<HTMLElement>('.gx-diff-scroll')
+  if (newDiff && gitDiffScroll.key === (state.git?.opened ?? '')) {
+    newDiff.scrollTop = gitDiffScroll.top
+    newDiff.scrollLeft = gitDiffScroll.left
+  }
+  if (focusKey) {
+    const target = root.querySelector<HTMLElement>(focusKey)
+    target?.focus({ preventScroll: true })
+    if (caret && target instanceof HTMLInputElement && caret[0] !== null) {
+      try {
+        target.setSelectionRange(caret[0], caret[1])
+      } catch {
+        // Some input types keep no selection.
+      }
+    }
+  }
+  // A new page size draws once more; the second measure finds the same size.
+  if (!refitting && !state.settings && fitDone()) {
+    refitting = true
+    try {
+      paint()
+    } finally {
+      refitting = false
+    }
+  }
+}
+
+let refitting = false
+
+/**
+ * Done fills the screen: as many finished cards per page as fit between where the column starts
+ * and the bottom of the panel (a full screen when it starts below the fold). True when it changed.
+ */
+function fitDone(): boolean {
+  const body = root.querySelector<HTMLElement>('.col-done .column-body')
+  // A card with its git preview open is far taller than the rest: measure another.
+  const card = body?.querySelector<HTMLElement>('.card:not(.has-git)')
+  if (!body || !card) return false
+  // A hidden or collapsed panel has (almost) no height: measuring then would shrink Done to its
+  // minimum until the next resize, so keep the old size and measure once it shows again.
+  if (document.visibilityState !== 'visible' || window.innerHeight < 240 || body.clientWidth === 0) return false
+  const step = card.getBoundingClientRect().height + 6
+  const pager = 40
+  const own = getComputedStyle(body).overflowY !== 'visible'
+  let room: number
+  if (own) {
+    // Wide: each column scrolls on its own, at most the height of the screen.
+    room = Math.min(window.innerHeight - 120, parseFloat(getComputedStyle(body).maxHeight) || Infinity)
+  } else {
+    const top = body.getBoundingClientRect().top + window.scrollY
+    room = window.innerHeight - top - 16
+    if (room < step * 5) room = window.innerHeight - 80
+  }
+  const size = Math.max(5, Math.min(40, Math.floor((room - pager) / step)))
+  const old = state.donePageSize ?? DONE_PAGE
+  if (size === old) return false
+  // Stay on the page that holds the first card shown so far.
+  state.donePage = Math.floor(((state.donePage ?? 0) * old) / size)
+  state.donePageSize = size
+  return true
+}
+
+function focusSignature(el: HTMLElement): string | null {
+  const action = el.dataset.action
+  if (!action) return null
+  const parts = [`[data-action="${action}"]`]
+  for (const attr of ['card', 'host', 'value', 'project', 'batch', 'group', 'sha', 'path', 'area', 'fold']) {
+    const v = el.dataset[attr]
+    if (v !== undefined) parts.push(`[data-${attr}="${CSS.escape(v)}"]`)
+  }
+  return parts.join('')
+}
+
+// ---- project icons ----
+// Orca keeps each project's icon at full size (up to hundreds of KB). The panel asks for one at a
+// time, shrinks it to 32 px and keeps it in a style sheet, so redraws carry only a class name.
+const iconSheet = new CSSStyleSheet()
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, iconSheet]
+const iconLoaded = new Map<string, number>()
+let iconSeq = 0
+let iconBusy = false
+
+function shrink(src: string, size = 32): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = size
+      canvas.height = size
+      const ctx = canvas.getContext('2d')
+      const w = img.naturalWidth || size
+      const h = img.naturalHeight || size
+      if (!ctx) return reject(new Error('no canvas'))
+      const scale = Math.min(size / w, size / h)
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(img, (size - w * scale) / 2, (size - h * scale) / 2, w * scale, h * scale)
+      resolve(canvas.toDataURL('image/png'))
+    }
+    img.onerror = () => reject(new Error('icon did not load'))
+    img.src = src
+  })
+}
+
+async function syncIcons(icons: Record<string, number>): Promise<void> {
+  if (iconBusy) return
+  iconBusy = true
+  try {
+    for (const [repoKey, version] of Object.entries(icons)) {
+      if (iconLoaded.get(repoKey) === version) continue
+      // Marked first: an icon that fails is not asked for again until it changes.
+      iconLoaded.set(repoKey, version)
+      const answer = await orca.plugin.request('board.icon', { repoKey }).catch(() => null)
+      const small = answer?.src ? await shrink(answer.src).catch(() => null) : null
+      if (!small) continue
+      const cls = state.repoIcons?.[repoKey] ?? `ri-${++iconSeq}`
+      iconSheet.insertRule(`.${cls} { background-image: url("${small}"); }`, iconSheet.cssRules.length)
+      state.repoIcons = { ...state.repoIcons, [repoKey]: cls }
+      paint()
+    }
+  } finally {
+    iconBusy = false
+  }
+}
+
+function applySnapshot(snapshot: Snapshot): void {
+  void syncIcons(snapshot.icons ?? {})
+  syncGit(snapshot)
+  const { generatedAt: _t, ...rest } = snapshot
+  const json = JSON.stringify(rest)
+  state.snapshot = snapshot
+  state.error = null
+  if (json === lastSnapshotJson) return
+  lastSnapshotJson = json
+  paint()
+}
+
+async function loadPrefs(): Promise<void> {
+  try {
+    const stored: unknown = await orca.storage.get(PREFS_KEY)
+    if (stored && typeof stored === 'object') state.prefs = normalizePrefs(stored)
+  } catch {
+    // Prefs are a convenience; the board works without them.
+  }
+}
+
+function savePrefs(): void {
+  void orca.storage.set(PREFS_KEY, state.prefs as never).catch(() => undefined)
+}
+
+async function fetchSnapshot(fresh = false): Promise<void> {
+  try {
+    applySnapshot(await orca.plugin.request('board.snapshot', { watch: true, fresh }, { timeoutMs: 30000 }))
+  } catch (error) {
+    if (!state.snapshot) {
+      state.error = words(state).boardLoadFailed((error as Error).message)
+      paint()
+    }
+  }
+}
+
+async function saveConfig(mutate: (config: BoardConfig) => BoardConfig): Promise<void> {
+  if (!state.snapshot) return
+  const next = mutate(structuredClone(state.snapshot.config))
+  try {
+    applySnapshot(await orca.plugin.request('config.set', { config: next }))
+  } catch (error) {
+    state.notice = words(state).saveFailed((error as Error).message)
+    paint()
+  }
+}
+
+async function loadLog(): Promise<void> {
+  try {
+    state.log = (await orca.plugin.request('sync.log')).entries
+  } catch {
+    state.log = []
+  }
+  paint()
+}
+
+const OPENED_MS = 1500
+let openedTimer: ReturnType<typeof setTimeout> | undefined
+
+async function openCard(cardKey: string): Promise<void> {
+  // One open at a time: repeated clicks while Orca switches are ignored, not queued.
+  if (!cardKey || state.opening) return
+  clearTimeout(openedTimer)
+  state.opening = cardKey
+  state.opened = null
+  paint()
+  try {
+    const result = await orca.plugin.request('board.open', { cardKey }, { timeoutMs: 30000 })
+    if (result.ok) state.opened = cardKey
+    if (!result.ok || result.message) state.notice = result.message ?? words(state).cannotOpen
+  } catch (error) {
+    state.notice = words(state).cannotOpenBecause((error as Error).message)
+  } finally {
+    state.opening = null
+    paint()
+  }
+  if (state.opened === cardKey) {
+    openedTimer = setTimeout(() => {
+      if (state.opened === cardKey) {
+        state.opened = null
+        paint()
+      }
+    }, OPENED_MS)
+  }
+}
+
+function toggle<T>(list: T[], value: T): T[] {
+  return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
+}
+
+async function onAction(el: HTMLElement): Promise<void> {
+  const action = el.dataset.action
+  const host = el.dataset.host ?? ''
+  switch (action) {
+    case 'open':
+      if (el.getAttribute('aria-disabled') === 'true') {
+        const t = words(state)
+        const card = state.snapshot?.cards.find((c) => c.key === el.dataset.card)
+        const place = card ? [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ') : ''
+        state.notice = card?.bot ? t.botNoOpen(card.bot) : card?.chat ? t.chatNoOpen(place) : t.noTerminal
+        paint()
+        return
+      }
+      await openCard(el.dataset.card ?? '')
+      return
+    case 'expand': {
+      const key = el.dataset.card ?? ''
+      if (state.expanded.has(key)) state.expanded.delete(key)
+      else state.expanded.add(key)
+      break
+    }
+    case 'toggle-devices':
+      // Pinned, Devices shows whatever else is open: its button then closes it and lets the pin go.
+      if (state.prefs.pinDevices) {
+        state.prefs = { ...state.prefs, pinDevices: false }
+        savePrefs()
+        if (state.popover === 'devices') state.popover = null
+      } else state.popover = state.popover === 'devices' ? null : 'devices'
+      break
+    case 'pin-devices':
+      state.prefs = { ...state.prefs, pinDevices: !state.prefs.pinDevices }
+      // Unpinned, it stays open as before, until closed.
+      if (!state.prefs.pinDevices) state.popover = 'devices'
+      else if (state.popover === 'devices') state.popover = null
+      savePrefs()
+      break
+    case 'set-ram-mode':
+      state.prefs = { ...state.prefs, ramMode: el.dataset.value === 'used' ? 'used' : 'pressure' }
+      savePrefs()
+      break
+    case 'git-refresh':
+      if (state.git) void loadGit(state.git)
+      return
+    case 'git-close':
+      state.git = null
+      paint()
+      return
+    case 'git-wrap':
+      state.prefs = { ...state.prefs, diffWrap: state.prefs.diffWrap === false }
+      savePrefs()
+      paint()
+      return
+    case 'git-stage-file':
+    case 'git-unstage-file': {
+      const ui = state.git
+      const path = el.dataset.path
+      if (!ui || !path) return
+      const old = el.dataset.old
+      void stageGit(ui, action === 'git-stage-file', old && old !== path ? [old, path] : [path])
+      return
+    }
+    case 'git-stage-all': {
+      const ui = state.git
+      if (!ui?.detail) return
+      // Everything but conflicts: staging one would mark it resolved.
+      const files = ui.detail.changes.filter((file) => file.area !== 'staged')
+      void stageGit(ui, true, files.some((file) => file.conflict) ? files.filter((file) => !file.conflict).map((file) => file.path) : 'all')
+      return
+    }
+    case 'git-unstage-all':
+      if (state.git) void stageGit(state.git, false, 'all')
+      return
+    case 'git-fold': {
+      const ui = state.git
+      const key = el.dataset.fold
+      if (!ui || !key) return
+      if (ui.folded.has(key)) ui.folded.delete(key)
+      else ui.folded.add(key)
+      paint()
+      return
+    }
+    case 'git-toggle-commit': {
+      const ui = state.git
+      const sha = el.dataset.sha
+      if (!ui || !sha) return
+      if (ui.expanded.has(sha)) ui.expanded.delete(sha)
+      else {
+        ui.expanded.add(sha)
+        const known = ui.details.get(sha)
+        if (!known || known.status === 'error') void loadCommit(ui, sha)
+      }
+      paint()
+      return
+    }
+    case 'git-retry-commit':
+      if (state.git && el.dataset.sha) void loadCommit(state.git, el.dataset.sha)
+      return
+    case 'git-toggle-message': {
+      const ui = state.git
+      const sha = el.dataset.sha
+      if (!ui || !sha) return
+      if (ui.fullMessages.has(sha)) ui.fullMessages.delete(sha)
+      else ui.fullMessages.add(sha)
+      paint()
+      return
+    }
+    case 'git-open-change': {
+      const ui = state.git
+      const area = el.dataset.area
+      const path = el.dataset.path
+      if (!ui || !path || (area !== 'staged' && area !== 'unstaged' && area !== 'untracked')) return
+      const old = el.dataset.old
+      void openGitDiff(ui, { kind: 'change', area, path, ...(old ? { oldPath: old } : {}) }, `change:${area}:${path}`)
+      return
+    }
+    case 'git-open-file': {
+      const ui = state.git
+      const sha = el.dataset.sha
+      const path = el.dataset.path
+      const known = sha ? ui?.details.get(sha) : undefined
+      const file = known?.status === 'ready' ? known.detail.files.find((f) => f.path === path) : undefined
+      if (!ui || !sha || !path || !file) return
+      void openGitDiff(ui, { kind: 'commit', sha, path, ...(file.oldPath ? { oldPath: file.oldPath } : {}) }, `file:${sha}:${path}`)
+      return
+    }
+    case 'git-close-diff':
+      if (state.git) closeGitDiff(state.git)
+      return
+    case 'git-open-tab': {
+      const ui = state.git
+      const source = ui?.diff?.source
+      if (!ui || !source || source.kind !== 'change') return
+      const answer = await orca.plugin
+        .request('board.diff', { cardKey: ui.card, path: source.path, staged: source.area === 'staged' }, { timeoutMs: 20000 })
+        .catch((error: Error) => ({ ok: false, message: error.message }))
+      if (state.git !== ui) return
+      ui.tabError = answer.ok ? null : (answer.message ?? '')
+      paint()
+      return
+    }
+    case 'toggle-dropdown': {
+      const which = el.dataset.value ?? ''
+      state.dropdown = state.dropdown === which ? null : which
+      paint()
+      if (state.dropdown) root.querySelector<HTMLElement>('.dd-option[aria-selected="true"]')?.focus()
+      return
+    }
+    case 'pick-project':
+      state.prefs = { ...state.prefs, project: el.dataset.value ?? '' }
+      state.dropdown = null
+      state.donePage = 0
+      savePrefs()
+      paint()
+      root.querySelector<HTMLElement>('.dd-button')?.focus()
+      return
+    case 'toggle-filter':
+      state.popover = state.popover === 'filter' ? null : 'filter'
+      break
+    case 'toggle-view':
+      state.popover = state.popover === 'view' ? null : 'view'
+      break
+    case 'set-language': {
+      const language = el.dataset.value === 'id' ? 'id' : 'en'
+      await saveConfig((c) => ({ ...c, language }))
+      return
+    }
+    case 'set-highlight': {
+      const highlight = el.dataset.value === 'one' ? 'one' : 'visible'
+      await saveConfig((c) => ({ ...c, highlight }))
+      return
+    }
+    case 'clear-search':
+      state.query = ''
+      state.donePage = 0
+      paint()
+      root.querySelector<HTMLInputElement>('[data-action="search"]')?.focus()
+      return
+    case 'set-mode':
+      state.prefs = { ...state.prefs, mode: el.dataset.value === 'tree' ? 'tree' : 'kanban' }
+      if (state.popover === 'view') state.popover = null
+      savePrefs()
+      break
+    case 'toggle-tree-group':
+      state.prefs = { ...state.prefs, treeToggled: toggle(state.prefs.treeToggled, el.dataset.group ?? '') }
+      savePrefs()
+      break
+    case 'open-settings':
+      state.settings = true
+      state.popover = null
+      break
+    case 'close-settings':
+      state.settings = false
+      state.colorPicker = null
+      break
+    case 'dismiss-notice':
+      state.notice = null
+      break
+    case 'star-repo':
+      // Stars with the GitHub CLI on this machine. If that cannot be done, the page opens instead.
+      if (state.starring) return
+      state.starring = true
+      paint()
+      void orca.plugin
+        .request('board.star', undefined, { timeoutMs: 6000 })
+        .then((answer) => answer.ok, () => false)
+        .then((ok) => {
+          state.starring = false
+          if (!ok) {
+            state.starFailed = true
+            // Still within the press where Orca allows it; if not, the link left in the footer opens it.
+            if (orca.shell) void orca.shell.openExternal(REPO_URL).catch(() => undefined)
+          }
+          paint()
+        })
+      return
+    case 'open-repo':
+      // Orca asks before it opens a site for a plugin. Where it cannot (a browser client), the address is shown instead.
+      if (orca.shell) void orca.shell.openExternal(REPO_URL).catch(() => undefined)
+      else {
+        state.notice = REPO_URL
+        paint()
+      }
+      return
+    case 'set-arrange':
+      state.prefs = { ...state.prefs, arrange: el.dataset.value === 'project' ? 'project' : 'status' }
+      savePrefs()
+      break
+    case 'set-unit':
+      state.prefs = { ...state.prefs, unit: el.dataset.value === 'workspace' ? 'workspace' : 'session' }
+      savePrefs()
+      break
+    case 'toggle-group':
+      state.prefs = { ...state.prefs, collapsed: toggle(state.prefs.collapsed, el.dataset.project ?? '') }
+      savePrefs()
+      break
+    case 'done-page':
+      state.donePage = Math.max(0, Number(el.dataset.value) || 0)
+      break
+    case 'toggle-hide-project': {
+      const project = el.dataset.value ?? ''
+      if (!project) return
+      const hidden = state.prefs.hiddenProjects.includes(project)
+      state.prefs = {
+        ...state.prefs,
+        hiddenProjects: hidden ? state.prefs.hiddenProjects.filter((p) => p !== project) : [...state.prefs.hiddenProjects, project],
+        // Hiding the project picked shows all the others again.
+        project: !hidden && state.prefs.project === project ? '' : state.prefs.project
+      }
+      state.donePage = 0
+      savePrefs()
+      break
+    }
+    case 'filter-reset':
+      // Devices have their own button; this resets what the Filter icon holds.
+      state.prefs = { ...state.prefs, project: '', showCleared: false, hiddenProjects: [], hideBots: false }
+      savePrefs()
+      break
+    case 'pick-color':
+      state.colorPicker = state.colorPicker === host ? null : host
+      break
+    case 'set-color': {
+      const color = Number(el.dataset.value)
+      state.colorPicker = null
+      await saveConfig((c) => ({ ...c, devices: { ...c.devices, [host]: { ...c.devices[host], color } } }))
+      return
+    }
+    case 'toggle-advanced':
+      state.advancedOpen = !state.advancedOpen
+      break
+    case 'toggle-log':
+      state.logOpen = !state.logOpen
+      if (state.logOpen) {
+        await loadLog()
+        return
+      }
+      break
+    case 'tidy-preview':
+      state.tidy = { phase: 'loading', changes: [] }
+      paint()
+      try {
+        state.tidy = { phase: 'preview', changes: (await orca.plugin.request('sync.preview')).changes }
+      } catch (error) {
+        state.tidy = { phase: 'done', changes: [], message: words(state).tidyCountFailed((error as Error).message) }
+      }
+      break
+    case 'tidy-apply': {
+      const keys = state.tidy.changes.map((c) => c.workspaceKey)
+      state.tidy = { ...state.tidy, phase: 'applying' }
+      paint()
+      try {
+        const r = await orca.plugin.request('sync.apply', { workspaceKeys: keys }, { timeoutMs: 120000 })
+        const message = r.stopped ?? words(state).tidyMoved(r.applied, r.failed)
+        state.tidy = { phase: 'done', changes: [], message, ...(r.applied > 0 ? { batchId: r.batchId } : {}) }
+      } catch (error) {
+        state.tidy = { phase: 'done', changes: [], message: words(state).failedPlain((error as Error).message) }
+      }
+      if (state.logOpen) await loadLog()
+      break
+    }
+    case 'tidy-undo': {
+      const batchId = el.dataset.batch ?? ''
+      state.tidy = { phase: 'applying', changes: [] }
+      paint()
+      try {
+        const r = await orca.plugin.request('sync.undo', { batchId }, { timeoutMs: 120000 })
+        state.tidy = { phase: 'done', changes: [], message: words(state).tidyRestored(r.restored, r.skipped) }
+      } catch (error) {
+        state.tidy = { phase: 'done', changes: [], message: words(state).undoFailed((error as Error).message) }
+      }
+      if (state.logOpen) await loadLog()
+      break
+    }
+    case 'tidy-cancel':
+      state.tidy = { phase: 'idle', changes: [] }
+      break
+    default:
+      return
+  }
+  paint()
+}
+
+async function onChange(el: HTMLInputElement | HTMLSelectElement): Promise<void> {
+  const action = el.dataset.action
+  const host = el.dataset.host ?? ''
+  const checked = (el as HTMLInputElement).checked
+  switch (action) {
+    case 'notify-enabled':
+      await saveConfig((c) => ({ ...c, notify: checked }))
+      return
+    case 'git-enabled':
+      await saveConfig((c) => ({ ...c, gitPreview: checked }))
+      return
+    case 'filter-host':
+      state.prefs = { ...state.prefs, hostsOff: checked ? state.prefs.hostsOff.filter((h) => h !== host) : [...state.prefs.hostsOff, host] }
+      savePrefs()
+      break
+    case 'filter-project':
+      state.prefs = { ...state.prefs, project: el.value }
+      savePrefs()
+      break
+    case 'filter-cleared':
+      state.prefs = { ...state.prefs, showCleared: checked }
+      savePrefs()
+      break
+    case 'filter-hide-bots':
+      state.prefs = { ...state.prefs, hideBots: checked }
+      state.donePage = 0
+      savePrefs()
+      break
+    case 'set-label': {
+      // The box shows the name in use; emptying it goes back to the default name.
+      const label = el.value.trim()
+      const current = state.snapshot?.hosts.find((h) => h.key === host)?.label
+      if (label === current) return
+      await saveConfig((c) => ({ ...c, devices: { ...c.devices, [host]: { ...c.devices[host], label } } }))
+      return
+    }
+    case 'sync-enabled':
+      await saveConfig((c) => ({ ...c, sync: { ...c.sync, enabled: checked } }))
+      return
+    case 'sync-host':
+      await saveConfig((c) => ({ ...c, sync: { ...c.sync, hosts: { ...c.sync.hosts, [host]: checked } } }))
+      return
+    case 'sync-active':
+    case 'sync-done': {
+      const value = el.value.trim()
+      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(value)) {
+        state.notice = words(state).badStatusId
+        break
+      }
+      const field = action === 'sync-active' ? 'activeStatus' : 'doneStatus'
+      await saveConfig((c) => ({ ...c, sync: { ...c.sync, [field]: value } }))
+      return
+    }
+    default:
+      return
+  }
+  paint()
+}
+
+root.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement
+  // A RAM chip sits inside the card's open button: its click opens or closes its note only.
+  // The git chip, likewise, opens or closes the git preview under its card.
+  const gitChip = target.closest<HTMLElement>('[data-git]')
+  if (gitChip && root.contains(gitChip)) {
+    toggleGit(gitChip.dataset.git ?? '')
+    return
+  }
+  const chip = target.closest<HTMLElement>('[data-tip]')
+  if (chip && root.contains(chip)) {
+    state.tip = state.tip === chip.dataset.tip ? null : chip.dataset.tip ?? null
+    paint()
+    return
+  }
+  // Any other click closes an open note or dropdown first.
+  let closed = false
+  if (state.tip) {
+    state.tip = null
+    closed = true
+  }
+  if (state.dropdown && !target.closest('.dropdown')) {
+    state.dropdown = null
+    closed = true
+  }
+  const el = target.closest<HTMLElement>('button[data-action]')
+  if (el && root.contains(el)) void onAction(el)
+  else if (closed) paint()
+})
+root.addEventListener('change', (event) => {
+  const el = event.target as HTMLInputElement | HTMLSelectElement
+  if (el?.dataset?.action) void onChange(el)
+})
+root.addEventListener('input', (event) => {
+  const el = event.target as HTMLInputElement
+  if (el?.dataset?.action !== 'search') return
+  state.query = el.value
+  state.donePage = 0
+  paint()
+})
+root.addEventListener('keydown', (event) => {
+  const el = event.target as HTMLInputElement
+  if (event.key === 'Escape' && el?.dataset?.action === 'search' && state.query) {
+    state.query = ''
+    state.donePage = 0
+    paint()
+    return
+  }
+  if (event.key === 'Enter' && el?.dataset?.action === 'set-label') el.blur()
+  // Arrow keys move through an open dropdown's choices.
+  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && state.dropdown) {
+    const options = [...root.querySelectorAll<HTMLElement>('.dd-option')]
+    if (options.length) {
+      event.preventDefault()
+      const at = options.indexOf(document.activeElement as HTMLElement)
+      const next = event.key === 'ArrowDown' ? Math.min(options.length - 1, at + 1) : Math.max(0, at - 1)
+      options[next].focus()
+    }
+    return
+  }
+  if (event.key === 'Escape' && (state.tip || state.dropdown)) {
+    const wasDropdown = state.dropdown
+    state.tip = null
+    state.dropdown = null
+    paint()
+    if (wasDropdown) root.querySelector<HTMLElement>('.dd-button')?.focus()
+    return
+  }
+  // Escape leaves a diff for its list, then closes the git preview.
+  if (event.key === 'Escape' && state.git) {
+    if (state.git.diff) closeGitDiff(state.git)
+    else {
+      state.git = null
+      paint()
+    }
+    return
+  }
+  if (event.key === 'Escape' && (state.popover || state.colorPicker)) {
+    state.popover = null
+    state.colorPicker = null
+    paint()
+  }
+})
+root.addEventListener('focusout', () => {
+  if (pendingRender) setTimeout(() => (isEditing() ? undefined : paint()), 0)
+})
+
+// ---- git preview under a card ----
+// Commits Mini's view of the card's workspace: read on open, again every few seconds while it is
+// open and when the chip's numbers change, and more commits when the list is scrolled to its end.
+const GIT_PAGE = 30
+const GIT_MAX = 500
+const GIT_POLL_MS = 8000
+let gitBusy = false
+let gitDiffGen = 0
+
+const gitSig = (s: GitSummary | null | undefined): string => (s ? [s.head, s.branch, s.upstream, s.files, s.ahead, s.behind].join('|') : '')
+
+function toggleGit(cardKey: string): void {
+  state.tip = null
+  if (state.git?.card === cardKey) {
+    state.git = null
+    paint()
+    return
+  }
+  const card = state.snapshot?.cards.find((c) => c.key === cardKey)
+  if (!card) return
+  state.git = newGitUi(cardKey, card.workspaceKey, GIT_PAGE)
+  gitListTop = 0
+  paint()
+  void loadGit(state.git)
+}
+
+/** Closes the preview when its card is gone or the preview is turned off; reads again when the chip changed. */
+function syncGit(snapshot: Snapshot): void {
+  const ui = state.git
+  if (!ui) return
+  const card = snapshot.cards.find((c) => c.key === ui.card)
+  const summary = snapshot.config.gitPreview && card ? snapshot.git?.[card.workspaceKey] : undefined
+  if (!summary) {
+    state.git = null
+    return
+  }
+  if (ui.detail && !ui.diff && gitSig(summary) !== gitSig(ui.detail.summary)) void loadGit(ui, { silent: true })
+}
+
+async function loadGit(ui: GitUi, options: { limit?: number; silent?: boolean } = {}): Promise<void> {
+  if (gitBusy) return
+  gitBusy = true
+  const limit = options.limit ?? ui.limit
+  const before = JSON.stringify([ui.status, ui.message, ui.detail])
+  if (!options.silent) {
+    ui.status = 'loading'
+    paint()
+  }
+  const first = !ui.detail
+  try {
+    const answer = await orca.plugin.request('board.git', { cardKey: ui.card, limit }, { timeoutMs: 30000 })
+    if (state.git !== ui) return
+    if (answer.ok) {
+      if (first) requestAnimationFrame(revealGit)
+      ui.detail = answer.value
+      ui.status = 'ready'
+      ui.message = null
+      ui.limit = limit
+    } else {
+      ui.status = 'error'
+      ui.message = answer.message
+    }
+  } catch (error) {
+    if (state.git !== ui) return
+    ui.status = 'error'
+    ui.message = (error as Error).message
+  } finally {
+    gitBusy = false
+    if (state.git === ui) {
+      const wasMore = ui.loadingMore
+      ui.loadingMore = false
+      if (!options.silent || wasMore || JSON.stringify([ui.status, ui.message, ui.detail]) !== before) paint()
+    }
+  }
+}
+
+async function loadCommit(ui: GitUi, sha: string): Promise<void> {
+  ui.details.set(sha, { status: 'loading' })
+  paint()
+  try {
+    const answer = await orca.plugin.request('board.gitCommit', { cardKey: ui.card, sha }, { timeoutMs: 30000 })
+    if (state.git !== ui) return
+    ui.details.set(sha, answer.ok ? { status: 'ready', detail: answer.value } : { status: 'error', message: answer.message })
+  } catch (error) {
+    if (state.git !== ui) return
+    ui.details.set(sha, { status: 'error', message: (error as Error).message })
+  }
+  paint()
+}
+
+async function openGitDiff(ui: GitUi, source: GitDiffSource, key: string): Promise<void> {
+  const gen = ++gitDiffGen
+  ui.opened = key
+  ui.tabError = null
+  ui.diff = { source, status: 'loading' }
+  paint()
+  try {
+    const answer = await orca.plugin.request('board.gitDiff', { cardKey: ui.card, source }, { timeoutMs: 30000 })
+    if (state.git !== ui || gen !== gitDiffGen || !ui.diff) return
+    ui.diff = answer.ok ? { source, status: 'ready', diff: answer.value } : { source, status: 'error', message: answer.message }
+  } catch (error) {
+    if (state.git !== ui || gen !== gitDiffGen || !ui.diff) return
+    ui.diff = { source, status: 'error', message: (error as Error).message }
+  }
+  paint()
+}
+
+/**
+ * Brings a preview just opened into view: the board scrolls until its end shows, but never so far
+ * that the card's own top leaves the view.
+ */
+function revealGit(): void {
+  const card = root.querySelector<HTMLElement>('[data-git-panel]')?.closest<HTMLElement>('.card')
+  if (!card) return
+  let box: HTMLElement | null = card.parentElement
+  while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement
+  const view = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  const at = card.getBoundingClientRect()
+  const by = Math.min(at.bottom - view.bottom + 8, at.top - view.top - 8)
+  if (by <= 0) return
+  if (box) box.scrollBy({ top: by, behavior: 'smooth' })
+  else window.scrollBy({ top: by, behavior: 'smooth' })
+}
+
+/** Source Control's + and −: the answer is the preview after, so the file moves at once. */
+async function stageGit(ui: GitUi, stage: boolean, paths: string[] | 'all'): Promise<void> {
+  if (ui.staging || (paths !== 'all' && paths.length === 0)) return
+  ui.staging = true
+  ui.stageError = null
+  paint()
+  try {
+    const answer = await orca.plugin.request('board.gitStage', { cardKey: ui.card, stage, ...(paths === 'all' ? { all: true } : { paths }) }, { timeoutMs: 30000 })
+    if (state.git !== ui) return
+    if (answer.ok) {
+      ui.detail = answer.value
+      ui.status = 'ready'
+    } else ui.stageError = { action: stage ? 'stage' : 'unstage', message: answer.message }
+  } catch (error) {
+    if (state.git !== ui) return
+    ui.stageError = { action: stage ? 'stage' : 'unstage', message: (error as Error).message }
+  } finally {
+    if (state.git === ui) {
+      ui.staging = false
+      paint()
+    }
+  }
+}
+
+function closeGitDiff(ui: GitUi): void {
+  gitDiffGen++
+  ui.diff = null
+  ui.tabError = null
+  paint()
+}
+
+installTips()
+
+// Scrolling the list to its end asks for the next commits.
+root.addEventListener(
+  'scroll',
+  (event) => {
+    const el = event.target
+    if (!(el instanceof HTMLElement) || !el.matches('[data-gx-scroll]')) return
+    const ui = state.git
+    if (!ui?.detail?.hasMore || ui.loadingMore || gitBusy || ui.limit >= GIT_MAX) return
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - 120) return
+    ui.loadingMore = true
+    paint()
+    void loadGit(ui, { limit: Math.min(GIT_MAX, ui.limit + GIT_PAGE), silent: true })
+  },
+  true
+)
+setInterval(() => {
+  const ui = state.git
+  if (ui && !ui.diff && document.visibilityState === 'visible') void loadGit(ui, { silent: true })
+}, GIT_POLL_MS)
+
+orca.plugin.on('board.changed', (snapshot) => applySnapshot(snapshot))
+
+// Paired servers send no events: while the panel is visible it tells the worker so, and the
+// worker reads them every few seconds. Hidden, the worker falls back to its slower pace.
+setInterval(() => {
+  if (document.visibilityState === 'visible') void fetchSnapshot()
+}, HEARTBEAT_MS)
+setInterval(() => {
+  if (document.visibilityState === 'visible') paint()
+}, CLOCK_MS)
+// Redraw on the next frame after a resize (at most once a frame while the sidebar is dragged),
+// so the columns and Done's page size follow the new width at once.
+let resizeFrame = 0
+window.addEventListener('resize', () => {
+  if (resizeFrame) return
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0
+    paint()
+  })
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return
+  paint()
+  void fetchSnapshot()
+})
+
+// The wide view: the same board opened as a tab in the middle of Orca (tab bar + -> Agent Board).
+// Its file holds nothing and is never written; Orca counts the page as loaded once it asks for it.
+if (orca.document) {
+  document.documentElement.dataset.place = 'tab'
+  void orca.document.get().catch(() => undefined)
+}
+
+void (async () => {
+  await loadPrefs()
+  paint()
+  await fetchSnapshot()
+})()

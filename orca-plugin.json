@@ -1,0 +1,129 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "agent-board",
+  "name": "Agent Board",
+  "version": "0.1.0",
+  "description": "A kanban of every agent session on this Mac and your paired Orca servers: columns follow each agent's real status, with a device label on every card, a tree of agents and their workers, RAM per device, and a git preview under each card. Read-only towards agents; staging and an opt-in Workspace board sync act only when you ask.",
+  "author": {
+    "name": "RobithYusuf",
+    "url": "https://github.com/RobithYusuf"
+  },
+  "repository": "https://github.com/RobithYusuf/orca-agent-board",
+  "homepage": "https://github.com/RobithYusuf/orca-agent-board",
+  "license": "MIT",
+  "icon": "assets/agent-board.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Agent Board as a wide dashboard: columns Needs you, Running, No update and Done, each card with its project, agent, changed files, RAM and device."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/wide-dark.png",
+      "alt": "The wide dashboard: one column per status, a device label on every card.",
+      "caption": "Wide view: one column per status",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/sidebar-dark.png",
+      "alt": "Three sidebar views: the kanban by status, a git diff open under a card, and the tree of agents and their workers.",
+      "caption": "Sidebar: kanban, git preview under a card, agent tree",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/controls-dark.png",
+      "alt": "The Devices list with RAM per device, the Filter with a hidden project, and the Settings page.",
+      "caption": "Devices and RAM, Filter, Settings",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/wide-light.png",
+      "alt": "The wide dashboard: one column per status, a device label on every card, light theme.",
+      "caption": "Wide view: one column per status",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshots/sidebar-light.png",
+      "alt": "Three sidebar views: the kanban by status, a git diff open under a card, and the tree of agents and their workers, light theme.",
+      "caption": "Sidebar: kanban, git preview under a card, agent tree",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshots/controls-light.png",
+      "alt": "The Devices list with RAM per device, the Filter with a hidden project, and the Settings page, light theme.",
+      "caption": "Devices and RAM, Filter, Settings",
+      "theme": "light"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "agent-board",
+        "title": "Agent Board",
+        "icon": {
+          "path": "M12 3a2.6 2.6 0 0 1 2.6 2.6c0 .8-.3 1.4-.8 1.9 2.9.7 6.2 2.2 6.2 3.9 0 1-.9 1.4-2 1.4h-1.6l2.4 6.6c.2.6-.2 1.1-.8 1.1h-3.4c-.4 0-.7-.2-.9-.6L12 17.5l-1.7 3.4c-.2.4-.5.6-.9.6H6c-.6 0-1-.5-.8-1.1l2.4-6.6H6c-1.1 0-2-.4-2-1.4 0-1.7 3.3-3.2 6.2-3.9-.5-.5-.8-1.1-.8-1.9A2.6 2.6 0 0 1 12 3z",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "commands": [
+      {
+        "id": "toggle-sidebar",
+        "title": "Agent Board: Show or hide the right sidebar",
+        "action": "sidebar.right.toggle"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "summary",
+        "text": "Agent Board",
+        "icon": "agent",
+        "tone": "neutral",
+        "tooltip": "Agent Board",
+        "command": "toggle-sidebar"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "wide",
+        "title": "Agent Board",
+        "extensions": [
+          ".agentboard"
+        ],
+        "entry": "panel/index.html"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "wide",
+        "title": "Agent Board (wide view)",
+        "extension": ".agentboard"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

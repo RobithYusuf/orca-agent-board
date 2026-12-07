@@ -1,0 +1,6 @@
+node_modules/
+.orca/
+# The empty file Orca creates for the wide view tab (+ menu → Agent Board).
+*.agentboard
+# Private working notes.
+BRIEF.md
