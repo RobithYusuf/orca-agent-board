@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-board",
   "name": "Agent Board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A kanban of every agent session on this Mac and your paired Orca servers: columns follow each agent's real status, with a device label on every card, a tree of agents and their workers, RAM per device, and a git preview under each card. Read-only towards agents; staging and an opt-in Workspace board sync act only when you ask.",
   "author": {
     "name": "RobithYusuf",
@@ -25,15 +25,15 @@
       "theme": "dark"
     },
     {
-      "path": "assets/screenshots/sidebar-dark.png",
-      "alt": "Three sidebar views: the kanban by status, a git diff open under a card, and the tree of agents and their workers.",
-      "caption": "Sidebar: kanban, git preview under a card, agent tree",
+      "path": "assets/screenshots/git-dark.png",
+      "alt": "A card's git preview: staged and changed files with commits, an opened commit with its files, and a diff inside the card.",
+      "caption": "Git preview: changes, commits, a commit's files, a diff",
       "theme": "dark"
     },
     {
-      "path": "assets/screenshots/controls-dark.png",
-      "alt": "The Devices list with RAM per device, the Filter with a hidden project, and the Settings page.",
-      "caption": "Devices and RAM, Filter, Settings",
+      "path": "assets/screenshots/board-dark.png",
+      "alt": "The kanban by status, the tree of agents and their workers, and the Devices list with RAM usage.",
+      "caption": "Kanban, agent tree, devices and RAM usage",
       "theme": "dark"
     },
     {
@@ -43,15 +43,15 @@
       "theme": "light"
     },
     {
-      "path": "assets/screenshots/sidebar-light.png",
-      "alt": "Three sidebar views: the kanban by status, a git diff open under a card, and the tree of agents and their workers, light theme.",
-      "caption": "Sidebar: kanban, git preview under a card, agent tree",
+      "path": "assets/screenshots/git-light.png",
+      "alt": "A card's git preview: staged and changed files with commits, an opened commit with its files, and a diff inside the card, light theme.",
+      "caption": "Git preview: changes, commits, a commit's files, a diff",
       "theme": "light"
     },
     {
-      "path": "assets/screenshots/controls-light.png",
-      "alt": "The Devices list with RAM per device, the Filter with a hidden project, and the Settings page, light theme.",
-      "caption": "Devices and RAM, Filter, Settings",
+      "path": "assets/screenshots/board-light.png",
+      "alt": "The kanban by status, the tree of agents and their workers, and the Devices list with RAM usage, light theme.",
+      "caption": "Kanban, agent tree, devices and RAM usage",
       "theme": "light"
     }
   ],
