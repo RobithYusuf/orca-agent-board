@@ -3,11 +3,13 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { cpus } from 'node:os'
 import { createBoard, type Board } from './board'
-import { createCliRunner, createLocalRevealer, type CliRunner } from './cli'
+import { createCliRunner, type CliRunner } from './cli'
 import { createGitFiles, createGitIndexRunner, createGitRunner } from './git'
 import { createMacMemoryReader } from './mac-memory'
 import { localLabelFromCpu } from './model'
 import { createStar } from './star'
+import { createCpuSampler } from './cpu'
+import { BEACON_INTERVAL_MS, createBeaconWriter } from './beacon'
 import type { BoardConfig } from './protocol'
 
 let runnerForTests: CliRunner | null = null
@@ -18,7 +20,17 @@ export function useCliRunnerForTests(run: CliRunner | null): void {
   runnerForTests = run
 }
 
+let beaconTimer: ReturnType<typeof setInterval> | null = null
+
 export default function activate(orca: OrcaWorkerApi): void {
+  // This machine's CPU and RAM in use, one log line every few seconds, for the board on a paired Mac.
+  const beacon = runnerForTests
+    ? null
+    : createBeaconWriter({ sample: createCpuSampler(), mac: createMacMemoryReader(), cores: Math.max(1, cpus().length), log: (line) => orca.log(line) })
+  if (beacon) {
+    void beacon.beat()
+    beaconTimer = setInterval(() => void beacon.beat(), BEACON_INTERVAL_MS)
+  }
   const board = createBoard({
     run: runnerForTests ?? createCliRunner(),
     store: {
@@ -35,7 +47,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     notify: (title, body) => {
       orca.host.call('notifications.show', { title, body }).catch((error: unknown) => orca.log(`notification failed: ${(error as Error).message}`))
     },
-    ...(runnerForTests ? {} : { reveal: createLocalRevealer(), macMemory: createMacMemoryReader(), git: createGitRunner(), gitFiles: createGitFiles(), gitIndex: createGitIndexRunner(), star: createStar() })
+    ...(runnerForTests ? {} : { macMemory: createMacMemoryReader(), git: createGitRunner(), gitFiles: createGitFiles(), gitIndex: createGitIndexRunner(), star: createStar(), cpu: beacon!.cpu })
   })
   current = board
 
@@ -64,6 +76,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 }
 
 export function deactivate(): void {
+  if (beaconTimer) clearInterval(beaconTimer)
+  beaconTimer = null
   current?.stop()
   current = null
 }

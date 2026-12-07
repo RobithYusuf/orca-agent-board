@@ -1,6 +1,6 @@
 // Pure rendering: UI state in, HTML string out. No DOM, no Orca, so it runs in tests as is.
 import { agentIcon } from './agent-icons'
-import type { Card, Column, GitSummary, HostInfo, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from '../src/protocol'
+import type { Card, Column, GitSummary, HostInfo, HostSystem, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from '../src/protocol'
 import { renderGitPanel, type GitUi } from './git-view'
 import { COLUMNS, REPOSITORY } from '../src/protocol'
 import { agoText, durationText, texts, type Texts } from '../src/i18n'
@@ -122,6 +122,10 @@ export interface UiState {
   /** The footer's star: being sent, or it could not be done from here (the link then opens the page). */
   starring?: boolean
   starFailed?: boolean
+  /** The device whose details are open in Devices. */
+  device?: string | null
+  /** Text just copied (the install command), shown as "Copied" for a moment. */
+  copied?: string | null
 }
 
 const label = (column: Column) => T.columns[column]
@@ -404,7 +408,8 @@ const ramWhy = (missing: 'paired' | 'local' | 'free') => (missing === 'paired' ?
 function ramMeter(host: HostInfo, mode: RamMode): string {
   const figure = ramFigure(host, mode)
   if (!figure) return ''
-  if ('missing' in figure) return `<span class="dev-ram is-none" data-gx-tip="${esc(ramWhy(figure.missing))}">${esc(T.ramUnavailable)}</span>`
+  if ('missing' in figure)
+    return `<span class="dev-ram is-none" data-gx-tip="${esc(ramWhy(figure.missing))}" aria-label="RAM: ${esc(T.ramUnavailable)}"><span class="dev-label">RAM</span><span class="ram-text">—</span></span>`
   const memory = host.memory!
   const level = figure.percent >= 90 ? ' is-high' : figure.percent >= 75 ? ' is-mid' : ''
   const name = mode === 'used' ? T.ramInUse : memory.kind === 'pressure' ? T.ramPressure : T.ram
@@ -413,19 +418,203 @@ function ramMeter(host: HostInfo, mode: RamMode): string {
       ? `\n${T.ramParts(bytesFine(memory.inUse.app), bytesFine(memory.inUse.wired), bytesFine(memory.inUse.compressed))}\n${T.ramCached(bytesFine(memory.inUse.cached))}`
       : ''
   const tip = `${name} ${figure.percent}%: ${T.ramOf(bytesFine(figure.used), bytes(figure.total))}${parts}`
-  return `<span class="dev-ram${level}" data-gx-tip="${esc(tip)}"><span class="ram-bar"><span style="width: ${Math.min(100, Math.max(2, figure.percent))}%"></span></span><span class="ram-text">${esc(`${bytesFine(figure.used)} / ${bytes(figure.total)}`)}</span></span>`
+  return `<span class="dev-ram${level}" data-gx-tip="${esc(tip)}"><span class="dev-label">RAM</span><span class="ram-bar"><span style="width: ${Math.min(100, Math.max(2, figure.percent))}%"></span></span><span class="ram-text">${ramText(figure.used, figure.total)}</span></span>`
 }
 
-function devicesPanel(snapshot: Snapshot, prefs: Prefs): string {
-  const mode: RamMode = prefs.ramMode === 'used' ? 'used' : 'pressure'
-  const rows = snapshot.hosts
-    .map((h) => {
-      const why = h.state === 'offline' && h.error ? ` data-gx-tip="${esc(h.error)}"` : ''
-      return `<label class="dev-row" style="--dc: var(--device-${h.color})"><input type="checkbox" data-action="filter-host" data-host="${esc(h.key)}" ${
-        prefs.hostsOff.includes(h.key) ? '' : 'checked'
-      }><span class="dot is-${h.state}"></span><span class="dev-name">${esc(h.label)}</span>${ramMeter(h, mode)}<span class="dev-state is-${h.state}"${why}>${hostState(h)}</span></label>`
+/** "31.4 GB / 64 GB", in parts a narrow list can drop: the first unit when both are gigabytes, then the total. */
+function ramText(used: number, total: number): string {
+  const a = bytesFine(used)
+  const b = bytes(total)
+  const first = a.endsWith(' GB') && b.endsWith(' GB') ? `${esc(a.slice(0, -3))}<span class="ram-unit"> GB</span>` : esc(a)
+  return `${first}<span class="ram-total"> / ${esc(b)}</span>`
+}
+
+export type HealthLevel = 'ok' | 'busy' | 'strained' | 'critical'
+const HEALTH_ORDER: readonly HealthLevel[] = ['ok', 'busy', 'strained', 'critical']
+/** Fleet Monitor's default marks: CPU and memory (pressure, or memory in use off a Mac). */
+const CPU_MARKS = { busy: 70, strained: 85, critical: 95 }
+const MEMORY_MARKS = { busy: 75, strained: 88, critical: 95 }
+/** RAM in use as Activity Monitor counts it, at which this Mac counts as busy. */
+const IN_USE_BUSY = 90
+
+const levelFor = (value: number, marks: typeof CPU_MARKS): HealthLevel =>
+  value >= marks.critical ? 'critical' : value >= marks.strained ? 'strained' : value >= marks.busy ? 'busy' : 'ok'
+
+/**
+ * How a machine is doing, as Fleet Monitor judges it: the worse of its measured CPU and its memory.
+ * CPU counts only where it is measured. Null when nothing was read.
+ */
+export function deviceHealth(host: HostInfo): { level: HealthLevel; reasons: string[] } | null {
+  if (host.state !== 'online') return null
+  const parts: { level: HealthLevel; text: string; at: number }[] = []
+  const add = (level: HealthLevel, text: string, marks: typeof CPU_MARKS) =>
+    parts.push({ level, text, at: level === 'critical' ? marks.critical : level === 'strained' ? marks.strained : marks.busy })
+  const cpu = host.system?.cpu ?? null
+  if (cpu !== null) add(levelFor(cpu, CPU_MARKS), T.healthCpu(cpu), CPU_MARKS)
+  if (host.memory) {
+    const n = host.memory.percent
+    add(levelFor(n, MEMORY_MARKS), host.memory.kind === 'pressure' ? T.healthPressure(n) : T.healthMemory(n), MEMORY_MARKS)
+    if (host.memory.inUse) {
+      const used = host.memory.inUse.percent
+      parts.push({ level: used >= IN_USE_BUSY ? 'busy' : 'ok', text: T.healthInUse(used), at: IN_USE_BUSY })
+    }
+  }
+  if (parts.length === 0) return null
+  const rank = (l: HealthLevel) => HEALTH_ORDER.indexOf(l)
+  const level = parts.reduce((worst, p) => (rank(p.level) > rank(worst) ? p.level : worst), 'ok' as HealthLevel)
+  const reasons = level === 'ok' ? parts.map((p) => p.text) : parts.filter((p) => p.level === level).map((p) => T.healthFrom(p.text, p.at))
+  return { level, reasons }
+}
+
+/** Four bars like a signal meter: one lit when all is well, four when critical. */
+function signal(level: HealthLevel): string {
+  const lit = HEALTH_ORDER.indexOf(level) + 1
+  return `<span class="sig is-${level}" aria-hidden="true">${[1, 2, 3, 4].map((i) => `<i${i <= lit ? ' class="on"' : ''}></i>`).join('')}</span>`
+}
+
+/** "4s ago" beside a device, kept counting by the panel between readings. */
+function readAge(at: number, now: number): string {
+  const s = Math.max(0, Math.round((now - at) / 1000))
+  return `<span class="dev-age" data-age="${at}">${esc(T.readAgo(s))}</span>`
+}
+
+const sourceName = (source: HostSystem['source']) => (source === 'agent-board' ? 'Agent Board' : source === 'fleet-monitor' ? 'Fleet Monitor' : null)
+
+/** The command that installs Agent Board on a paired server, by its name when that is plain and unique. */
+export function installCommand(host: HostInfo, all: readonly HostInfo[]): string {
+  const plain = /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(host.name) && all.filter((h) => h.name === host.name).length === 1
+  return `orca plugin install ${REPOSITORY} ${plain ? `--environment "${host.name}"` : `--environment=${host.key}`}`
+}
+
+/** A machine's CPU: a short bar and the measured figure; "not measured" where nothing measures it, never a guess. */
+function cpuMeter(host: HostInfo): string {
+  const system = host.system
+  if (!system || host.state === 'offline') return ''
+  const load = system.load1.toFixed(1)
+  if (system.cpu === null)
+    return `<span class="dev-cpu is-none" data-gx-tip="${esc(host.key === 'local' ? T.cpuWhyNoneLocal(system.cores, load) : T.cpuWhyNone(host.label, system.cores, load))}" aria-label="${T.cpu}: ${esc(T.cpuNotMeasured)}"><span class="dev-label">${T.cpu}</span><span class="ram-text">—</span></span>`
+  const by = sourceName(system.source)
+  const tip = by ? T.cpuTipRemote(host.label, by, system.cores, load) : T.cpuTipMeasured(system.cores, load)
+  const level = levelFor(system.cpu, CPU_MARKS)
+  const tone = level === 'critical' || level === 'strained' ? ' is-high' : level === 'busy' ? ' is-mid' : ''
+  return `<span class="dev-cpu${tone}" data-gx-tip="${esc(tip)}"><span class="dev-label">${T.cpu}</span><span class="ram-bar"><span style="width: ${Math.min(100, Math.max(2, system.cpu))}%"></span></span><span class="ram-text">${system.cpu}%</span></span>`
+}
+
+/** The last 30 minutes of a figure: a line over a soft area, broken where the panel was closed. */
+export function chart(points: readonly { at: number; value: number | null }[], now: number, level: HealthLevel): string {
+  const from = now - 30 * 60000
+  const x = (at: number) => Math.max(0, Math.min(100, ((at - from) / (30 * 60000)) * 100))
+  const y = (v: number) => 30 - (Math.max(0, Math.min(100, v)) / 100) * 28
+  const runs: { at: number; value: number }[][] = []
+  let run: { at: number; value: number }[] = []
+  let last = 0
+  for (const p of points) {
+    // A gap of over two minutes is time the panel was closed: the line breaks there.
+    if (p.value === null || (run.length && p.at - last > 120000)) {
+      if (run.length) runs.push(run)
+      run = []
+    }
+    if (p.value !== null) run.push({ at: p.at, value: p.value })
+    last = p.at
+  }
+  if (run.length) runs.push(run)
+  const lines = runs
+    .map((r) => {
+      const pts = r.length === 1 ? [r[0], { at: r[0].at + 20000, value: r[0].value }] : r
+      const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.at).toFixed(2)} ${y(p.value).toFixed(2)}`).join(' ')
+      const area = `${line} L${x(pts[pts.length - 1].at).toFixed(2)} 30 L${x(pts[0].at).toFixed(2)} 30 Z`
+      return `<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}"/>`
     })
     .join('')
+  const end = runs.at(-1)?.at(-1)
+  const dot = end ? `<span class="chart-dot" style="left: ${x(end.at)}%; top: ${(y(end.value) / 30) * 100}%"></span>` : ''
+  return `<span class="chart is-${level}"><svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${dot}</span>`
+}
+
+/** Under a device: its CPU and RAM of the last 30 minutes, cores and load, Orca's own use and the busiest workspaces. */
+function deviceDetail(host: HostInfo, mode: RamMode, now: number, all: readonly HostInfo[] = [], copied: string | null = null): string {
+  const system = host.system
+  if (host.state === 'offline' || (!system && !host.memory)) return `<div class="dev-detail"><p class="hint">${esc(host.state === 'offline' ? (host.error ?? T.offline) : T.noReading)}</p></div>`
+  const history = system?.history ?? []
+  const blocks: string[] = []
+  if (system && system.cpu !== null) {
+    blocks.push(
+      `<div class="dev-chart"><div class="dev-chart-head"><span>${T.cpu}</span><strong>${system.cpu}%</strong><span class="muted">${esc(T.cpuMeasured)}</span></div>` +
+        chart(history.map((p) => ({ at: p.at, value: p.cpu })), now, levelFor(system.cpu, CPU_MARKS)) +
+        `<div class="dev-chart-foot">${esc(T.coresLoad(system.cores, system.load1.toFixed(1)))}</div></div>`
+    )
+  } else if (system) {
+    // Not measured: the load average is what Orca really reports, so that is shown, as itself.
+    blocks.push(
+      `<div class="dev-chart"><div class="dev-chart-head"><span>${T.cpu}</span><strong class="muted">${esc(T.cpuNotMeasured)}</strong></div>` +
+        `<div class="dev-chart-foot">${esc(T.coresLoad(system.cores, system.load1.toFixed(1)))}</div></div>`
+    )
+  }
+  // Where the chosen RAM figure does not exist for this machine, the one Orca does report is charted, under its own name.
+  const wanted = ramFigure(host, mode)
+  const figure = wanted && 'missing' in wanted ? ramFigure(host, 'pressure') : wanted
+  if (figure && !('missing' in figure) && host.memory) {
+    const used = mode === 'used' && host.memory.inUse
+    const name = used ? T.ramChart : host.memory.kind === 'pressure' ? T.pressureChart : T.memoryChart
+    blocks.push(
+      `<div class="dev-chart"><div class="dev-chart-head"><span>${esc(name)}</span><strong>${figure.percent}%</strong></div>` +
+        chart(history.map((p) => ({ at: p.at, value: used ? p.inUse : p.pressure })), now, levelFor(figure.percent, MEMORY_MARKS)) +
+        `<div class="dev-chart-foot">${esc(T.ramOf(bytesFine(figure.used), bytes(figure.total)))}</div></div>`
+    )
+  }
+  const facts: string[] = []
+  const by = system && system.cpu !== null ? sourceName(system.source) : null
+  if (by) facts.push(`<dt>${T.source}</dt><dd>${esc(T.sourceOn(by, host.label))}</dd>`)
+  const inUse = host.memory?.inUse
+  if (inUse) facts.push(`<dt>${T.ramInUse}</dt><dd>${esc(T.ramParts(bytesFine(inUse.app), bytesFine(inUse.wired), bytesFine(inUse.compressed)))}</dd>`)
+  if (system && (system.orca.cpu > 0 || system.orca.memory > 0))
+    facts.push(`<dt>${T.orcaItself}</dt><dd data-gx-tip="${esc(T.oneCore)}">${T.cpu} ${Math.round(system.orca.cpu)}% · RAM ${bytes(system.orca.memory)}</dd>`)
+  if (system?.busiest.length) {
+    const rows = system.busiest
+      .map((w) => {
+        const where = [w.project, w.name].filter(Boolean).filter((v, i, all) => all.indexOf(v) === i).join(' › ')
+        return `<li><span class="dev-busy-name">${esc(where || '—')}</span><span class="dev-busy-fig" data-gx-tip="${esc(T.oneCore)}">${Math.round(w.cpu)}%</span><span class="dev-busy-fig">${w.memory > 0 ? bytes(w.memory) : ''}</span></li>`
+      })
+      .join('')
+    facts.push(`<dt>${T.busiest}</dt><dd><ul class="dev-busy">${rows}</ul></dd>`)
+  }
+  // Only when something is off: which figure, and from where it counts. The marks themselves are in the health mark's tooltip.
+  const health = deviceHealth(host)
+  const judged = health && health.level !== 'ok' ? `<p class="hint">${esc(`${T.health[health.level]}: ${health.reasons.join(', ')}`)}</p>` : ''
+  const note = history.length < 2 ? T.chartFilling : T.chartNote
+  // A paired server with nothing of its own to tell: the command that gives it measured figures.
+  let install = ''
+  if (host.key !== 'local' && system && system.cpu === null) {
+    const command = installCommand(host, all)
+    install =
+      `<div class="dev-install"><p class="hint">${esc(T.installForFull(host.label))}</p>` +
+      `<div class="dev-command"><code>${esc(command)}</code><button type="button" class="btn small" data-action="copy-text" data-text="${esc(command)}">${copied === command ? `${icon('check')}${T.copied}` : T.copy}</button></div></div>`
+  }
+  return `<div class="dev-detail"><div class="dev-charts">${blocks.join('')}</div>${facts.length ? `<dl class="dev-facts">${facts.join('')}</dl>` : ''}${install}<p class="hint">${esc(note)}</p>${judged}</div>`
+}
+
+function deviceRow(h: HostInfo, prefs: Prefs, mode: RamMode, open: boolean, now: number, all: readonly HostInfo[] = [], copied: string | null = null): string {
+  const why = h.state === 'offline' && h.error ? ` data-gx-tip="${esc(h.error)}"` : ''
+  const health = deviceHealth(h)
+  const status = health
+    ? `${h.system ? readAge(h.system.readAt, now) : ''}<span class="dev-health is-${health.level}" data-gx-tip="${esc(`${T.health[health.level]}: ${health.reasons.join(', ')}. ${T.healthMarks}`)}">${signal(health.level)}<span class="dev-health-word">${esc(T.health[health.level])}</span></span>`
+    : `<span class="dev-state is-${h.state}"${why}>${hostState(h)}</span>`
+  const metrics = h.state === 'offline' ? '' : `${cpuMeter(h)}${ramMeter(h, mode)}`
+  const shown = !prefs.hostsOff.includes(h.key)
+  // One line: who, CPU, RAM, health. The list is a grid, so each of them lines up down the rows.
+  return (
+    `<div class="dev-row${open ? ' is-open' : ''}${metrics ? '' : ' is-bare'}" style="--dc: var(--device-${h.color})">` +
+    `<input type="checkbox" data-action="filter-host" data-host="${esc(h.key)}" aria-label="${esc(T.showCardsOf(h.label))}" ${shown ? 'checked' : ''}>` +
+    `<button type="button" class="dev-main" data-action="device-details" data-host="${esc(h.key)}" aria-expanded="${open}" aria-label="${esc(T.deviceDetails(h.label))}">` +
+    `<span class="dev-who"><span class="dot is-${h.state}"></span><span class="dev-name">${esc(h.label)}</span></span>${metrics}<span class="dev-status">${status}</span>${icon(open ? 'chevronDown' : 'chevronRight')}` +
+    `</button></div>` +
+    (open ? deviceDetail(h, mode, now, all, copied) : '')
+  )
+}
+
+function devicesPanel(snapshot: Snapshot, prefs: Prefs, open: string | null = null, now = Date.now(), copied: string | null = null): string {
+  const mode: RamMode = prefs.ramMode === 'used' ? 'used' : 'pressure'
+  const rows = snapshot.hosts.map((h) => deviceRow(h, prefs, mode, open === h.key, now, snapshot.hosts, copied)).join('')
   // Which figure the RAM column shows, chosen here; and a pin, so Devices stays open.
   const modes = snapshot.hosts.some((h) => h.memory)
     ? segmented('set-ram-mode', mode, [['pressure', T.ramModePressure], ['used', T.ramModeUsed]], T.ramMode, { pressure: T.ramPressureHint, used: T.ramUsedHint })
@@ -435,14 +624,24 @@ function devicesPanel(snapshot: Snapshot, prefs: Prefs): string {
   const pin = `<button type="button" class="icon-btn small" data-action="pin-devices" aria-pressed="${pinned}" aria-label="${esc(pinLabel)}" data-gx-tip="${esc(pinLabel)}">${icon('pin')}</button>`
   // A mode with no figure for a machine says why, in words: the row alone reads "not available".
   const missing = new Set<'paired' | 'local' | 'free'>()
+  let cpuDash = false
   for (const h of snapshot.hosts) {
-    const figure = h.state === 'offline' ? null : ramFigure(h, mode)
+    if (h.state === 'offline') continue
+    const figure = ramFigure(h, mode)
     if (figure && 'missing' in figure) missing.add(figure.missing)
+    if (h.key !== 'local' && h.system && h.system.cpu === null) cpuDash = true
   }
-  const reasons = [...missing].map((m) => `<p class="hint">${esc(ramWhy(m))}</p>`).join('')
+  // A dash in the CPU column of a paired server: one line says what it means and what fills it.
+  const notes: string[] = []
+  if (cpuDash) {
+    missing.delete('paired')
+    notes.push(T.dashWhy)
+  }
+  for (const m of missing) notes.push(ramWhy(m))
+  const reasons = notes.map((n) => `<p class="hint">${esc(n)}</p>`).join('')
   return `<div class="popover" role="group" aria-label="${T.devices}">
-  <div class="pop-row"><div class="pop-head"><span class="pop-label">${T.devices}</span><span class="pop-tools">${modes}${pin}</span></div><div class="dev-list">${rows}</div></div>
-  <p class="hint">${T.devicesHint}</p>${reasons}
+  <div class="pop-row dev-box"><div class="pop-head"><span class="pop-label">${T.devices}</span><span class="pop-tools">${modes}${pin}</span></div><div class="dev-list">${rows}</div></div>
+  <p class="hint">${T.devicesHint}</p>${open ? '' : reasons}
 </div>`
 }
 
@@ -869,7 +1068,7 @@ export function renderBoard(state: UiState): string {
   }
   // Devices can be pinned open; Filter and View then open under it.
   const pop =
-    (devicesOpen(state) ? devicesPanel(snapshot, state.prefs) : '') +
+    (devicesOpen(state) ? devicesPanel(snapshot, state.prefs, state.device ?? null, state.now, state.copied ?? null) : '') +
     (state.popover === 'filter' ? filterPanel(snapshot, state.prefs, state.dropdown) : state.popover === 'view' && !tree ? viewPanel(state.prefs) : '')
   const list = tree ? [] : entries(snapshot, state, state.prefs.arrange === 'project')
   const empty = tree ? visibleCards(snapshot, state.prefs, state.query ?? '').length === 0 : list.length === 0

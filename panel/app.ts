@@ -2,7 +2,7 @@
 import type { BoardConfig, GitDiffSource, GitSummary, Snapshot } from '../src/protocol'
 import { newGitUi, type GitUi } from './git-view'
 import { installTips } from './gx-tips'
-import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type UiState, REPO_URL, normalizePrefs } from './view'
+import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type UiState, REPO_URL, normalizePrefs, devicesOpen } from './view'
 
 const PREFS_KEY = 'ui'
 const HEARTBEAT_MS = 5000
@@ -225,7 +225,7 @@ function savePrefs(): void {
 
 async function fetchSnapshot(fresh = false): Promise<void> {
   try {
-    applySnapshot(await orca.plugin.request('board.snapshot', { watch: true, fresh }, { timeoutMs: 30000 }))
+    applySnapshot(await orca.plugin.request('board.snapshot', { watch: true, fresh, devices: devicesOpen(state) }, { timeoutMs: 30000 }))
   } catch (error) {
     if (!state.snapshot) {
       state.error = words(state).boardLoadFailed((error as Error).message)
@@ -316,6 +316,7 @@ async function onAction(el: HTMLElement): Promise<void> {
         savePrefs()
         if (state.popover === 'devices') state.popover = null
       } else state.popover = state.popover === 'devices' ? null : 'devices'
+      if (devicesOpen(state)) void fetchSnapshot()
       break
     case 'pin-devices':
       state.prefs = { ...state.prefs, pinDevices: !state.prefs.pinDevices }
@@ -324,6 +325,31 @@ async function onAction(el: HTMLElement): Promise<void> {
       else if (state.popover === 'devices') state.popover = null
       savePrefs()
       break
+    case 'copy-text': {
+      const text = el.dataset.text ?? ''
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => {
+          state.copied = text
+          paint()
+          setTimeout(() => {
+            if (state.copied === text) {
+              state.copied = null
+              paint()
+            }
+          }, 1600)
+        })
+        .catch(() => {
+          state.notice = text
+          paint()
+        })
+      return
+    }
+    case 'device-details': {
+      const host = el.dataset.host ?? ''
+      state.device = state.device === host ? null : host
+      break
+    }
     case 'set-ram-mode':
       state.prefs = { ...state.prefs, ramMode: el.dataset.value === 'used' ? 'used' : 'pressure' }
       savePrefs()
@@ -942,6 +968,16 @@ setInterval(() => {
 setInterval(() => {
   if (document.visibilityState === 'visible') paint()
 }, CLOCK_MS)
+// "4s ago" beside each device keeps counting between readings, without redrawing the board.
+setInterval(() => {
+  if (document.visibilityState !== 'visible') return
+  const now = Date.now()
+  const t = words(state)
+  for (const el of root.querySelectorAll<HTMLElement>('[data-age]')) {
+    const at = Number(el.dataset.age)
+    if (at > 0) el.textContent = t.readAgo(Math.max(0, Math.round((now - at) / 1000)))
+  }
+}, 1000)
 // Redraw on the next frame after a resize (at most once a frame while the sidebar is dragged),
 // so the columns and Done's page size follow the new width at once.
 let resizeFrame = 0

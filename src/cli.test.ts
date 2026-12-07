@@ -60,8 +60,35 @@ test('RAM: the machine, and each agent terminal by its pane key', () => {
     host: { totalMemory: 64, usedMemory: 32, memoryUsagePercent: 49.0000001 },
     worktrees: [{ sessions: [{ paneKey: 'p1', memory: 10 }, { paneKey: 'p2', memory: 0 }] }, { sessions: [{ paneKey: 'p1', memory: 5 }] }]
   })
-  assert.deepEqual(mem, { host: { used: 32, total: 64, percent: 49, kind: 'used' }, panes: { p1: 15 } })
-  assert.deepEqual(parseMemory(null), { host: null, panes: {} })
+  assert.deepEqual(mem, { host: { used: 32, total: 64, percent: 49, kind: 'used' }, panes: { p1: 15 }, system: null, at: null }, 'no core count, no system figures')
+  assert.deepEqual(parseMemory(null), { host: null, panes: {}, system: null, at: null })
+  assert.equal(parseMemory({ collectedAt: 1796657193996 }).at, 1796657193996, 'the machine\'s own time of the reading')
+})
+
+test('CPU: cores, load, Orca itself and the three busiest workspaces, from the same answer', () => {
+  const mem = parseMemory({
+    host: { totalMemory: 64, usedMemory: 32, cpuCoreCount: 10, loadAverage1m: 7.8 },
+    app: { cpu: 8.7, memory: 2000 },
+    worktrees: [
+      { worktreeName: 'quiet', repoName: 'docs', cpu: 0, memory: 0 },
+      { worktreeName: 'b', repoName: 'shop', cpu: 2.8, memory: 900 },
+      { worktreeName: 'a', repoName: 'shop', cpu: 87.1, memory: 1800 },
+      { worktreeName: 'x'.repeat(500), repoName: 7, cpu: 'lots', memory: 400 },
+      { worktreeName: 'c', repoName: 'api', cpu: 1.9, memory: 4800 }
+    ]
+  })
+  assert.deepEqual(mem.system?.cores, 10)
+  assert.equal(mem.system?.load1, 7.8)
+  assert.deepEqual(mem.system?.orca, { cpu: 8.7, memory: 2000 })
+  assert.deepEqual(
+    mem.system?.busiest.map((w) => [w.project, w.name.length, w.cpu]),
+    [['shop', 1, 87.1], ['shop', 1, 2.8], ['api', 1, 1.9]],
+    'most CPU first; idle ones left out; odd values read as nothing'
+  )
+  const odd = parseMemory({ host: { cpuCoreCount: 4, loadAverage1m: -3 }, worktrees: [{ worktreeName: 'y'.repeat(500), repoName: null, cpu: 0, memory: 5 }] })
+  assert.equal(odd.system?.load1, 0)
+  assert.equal(odd.system?.busiest[0].name.length, 120, 'names are cut short')
+  assert.equal(odd.system?.busiest[0].project, '')
 })
 
 test('project icons: its own favicon or upload; never a GitHub avatar or a link', () => {

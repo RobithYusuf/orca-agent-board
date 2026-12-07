@@ -1,7 +1,9 @@
 // Runs Orca's command line from the worker. Only the commands below are ever run: reading the
 // board (`environment list`, `worktree ps`, `terminal show` for agentWait, `orchestration run-list`
 // and `worker-list` for the tree), showing a terminal (`terminal switch`) and, for the opt-in sync
-// only, `worktree set --workspace-status`. Nothing sends text to an agent or closes one.
+// only, `worktree set --workspace-status`. `plugin list` and `plugin logs` read the CPU and RAM a
+// paired server's own Agent Board or Fleet Monitor writes to its log. Nothing sends text to an
+// agent or closes one.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -31,6 +33,8 @@ const ALLOWED = [
   'orchestration worker-list',
   'diagnostics memory',
   'repo list',
+  'plugin list',
+  'plugin logs',
   'terminal switch',
   'worktree set',
   'file diff'
@@ -132,6 +136,15 @@ export const readMemory = (run: CliRunner, environment: string | null) =>
   run(['diagnostics', 'memory', ...envArgs(environment)], READ_TIMEOUT_MS)
 
 /** The projects Orca knows, with the icon Orca shows for each. */
+/** Plugins installed on a machine, to find one that writes its CPU and RAM to its log. */
+export const listPlugins = (run: CliRunner, environment: string | null) => run(['plugin', 'list', ...envArgs(environment)], READ_TIMEOUT_MS)
+
+/** The last log lines of one plugin on a machine. */
+export function pluginLogs(run: CliRunner, key: string, environment: string | null) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(key)) throw new Error('Unexpected plugin key')
+  return run(['plugin', 'logs', key, ...envArgs(environment)], READ_TIMEOUT_MS)
+}
+
 export const listRepos = (run: CliRunner, environment: string | null) => run(['repo', 'list', ...envArgs(environment)], READ_TIMEOUT_MS)
 
 export interface MemoryRead {
@@ -139,10 +152,24 @@ export interface MemoryRead {
   host: { used: number; total: number; percent: number; kind: 'pressure' | 'used' | 'free' } | null
   /** RAM per agent terminal, by its pane key. */
   panes: Record<string, number>
+  /** Cores, load, Orca's own use and the busiest workspaces; null when Orca gave no core count. */
+  system: SystemRead | null
+  /** When the machine took this reading, on its own clock. */
+  at: number | null
 }
 
+export interface SystemRead {
+  cores: number
+  load1: number
+  orca: { cpu: number; memory: number }
+  busiest: { name: string; project: string; cpu: number; memory: number }[]
+}
+
+/** A label from Orca, cut short; never anything but a string. */
+const label = (v: unknown): string => (typeof v === 'string' ? v.slice(0, 120) : '')
+
 export function parseMemory(result: unknown): MemoryRead {
-  const r = (result ?? {}) as { host?: Record<string, unknown>; worktrees?: unknown }
+  const r = (result ?? {}) as { host?: Record<string, unknown>; worktrees?: unknown; app?: Record<string, unknown>; collectedAt?: unknown }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
   const total = n(r.host?.totalMemory)
   const used = n(r.host?.usedMemory)
@@ -156,7 +183,19 @@ export function parseMemory(result: unknown): MemoryRead {
       if (typeof session.paneKey === 'string' && n(session.memory) > 0) panes[session.paneKey] = (panes[session.paneKey] ?? 0) + n(session.memory)
     }
   }
-  return { host, panes }
+  // Process CPU is percent of one core (it passes 100 on a busy workspace); anything past these is not a reading.
+  const cpuOf = (v: unknown) => Math.min(n(v), 100000)
+  const cores = Math.min(Math.round(n(r.host?.cpuCoreCount)), 4096)
+  const busiest = (Array.isArray(r.worktrees) ? r.worktrees : [])
+    .map((w) => {
+      const x = (w ?? {}) as Record<string, unknown>
+      return { name: label(x.worktreeName), project: label(x.repoName), cpu: cpuOf(x.cpu), memory: n(x.memory) }
+    })
+    .filter((w) => w.cpu > 0 || w.memory > 0)
+    .sort((a, b) => b.cpu - a.cpu || b.memory - a.memory)
+    .slice(0, 3)
+  const system = cores >= 1 ? { cores, load1: Math.min(n(r.host?.loadAverage1m), 100000), orca: { cpu: cpuOf(r.app?.cpu), memory: n(r.app?.memory) }, busiest } : null
+  return { host, panes, system, at: n(r.collectedAt) || null }
 }
 
 /** The biggest project icon the board passes on; Orca answers a panel with at most 1 MiB. */
@@ -228,59 +267,4 @@ export function visibleTerminalsOf(result: unknown): string[] {
   }
   walk(layouts)
   return out
-}
-
-/** Where a paired server's terminal sits, as `terminal show` on that server reports it. */
-export interface PanePlace {
-  worktreeId: string
-  tabId: string
-  leafId: string
-}
-
-export function panePlaceOf(result: unknown): PanePlace | null {
-  const t = (result as { terminal?: Record<string, unknown> } | null)?.terminal
-  const pick = (k: string) => (typeof t?.[k] === 'string' ? (t[k] as string) : '')
-  const place = { worktreeId: pick('worktreeId'), tabId: pick('tabId'), leafId: pick('leafId') }
-  return place.worktreeId && place.tabId && place.leafId ? place : null
-}
-
-/** Shows a paired server's terminal in THIS Mac's Orca window; resolves whether it moved there. */
-export type LocalRevealer = (place: PanePlace, environmentId: string) => Promise<boolean>
-
-// `orca terminal switch --environment` asks the server's own window first, so with Orca open on
-// the other Mac the session shows over there. Orca's CLI shows it here only as a fallback, through
-// the desktop's `terminal.reveal`; this calls that same request directly. It only moves the view.
-const REVEAL_SCRIPT = `
-const [clientPath, json] = process.argv.slice(-2)
-const { RuntimeClient } = require(clientPath)
-const a = JSON.parse(json)
-new RuntimeClient(undefined, 10000, null, null)
-  .call('terminal.reveal', { worktreeId: a.worktreeId, tabId: a.tabId, leafId: a.leafId, executionHostId: 'runtime:' + encodeURIComponent(a.environmentId) })
-  .then((r) => { process.stdout.write(JSON.stringify({ navigated: r?.result?.reveal?.navigated === true })) }, () => process.exit(2))
-`
-
-export function createLocalRevealer(cli: string | null = findCli(), platform = process.platform): LocalRevealer {
-  const contents = cli && platform === 'darwin' ? cli.replace(/\/Resources\/bin\/orca$/, '') : null
-  return (place, environmentId) =>
-    new Promise<boolean>((resolve) => {
-      const values = [place.worktreeId, place.tabId, place.leafId, environmentId]
-      if (!contents || contents === cli || !values.every((v) => SAFE_VALUE.test(v))) {
-        resolve(false)
-        return
-      }
-      const electron = `${contents}/MacOS/Orca`
-      const client = `${contents}/Resources/app.asar.unpacked/out/cli/runtime/client.js`
-      if (!existsSync(electron) || !existsSync(client)) {
-        resolve(false)
-        return
-      }
-      const input = JSON.stringify({ ...place, environmentId })
-      execFile(electron, ['-e', REVEAL_SCRIPT, client, input], { timeout: 12000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true }, (_error, stdout) => {
-        try {
-          resolve((JSON.parse(stdout) as { navigated?: boolean }).navigated === true)
-        } catch {
-          resolve(false)
-        }
-      })
-    })
 }

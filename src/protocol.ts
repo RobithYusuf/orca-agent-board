@@ -24,6 +24,34 @@ export interface HostInfo {
   readAt: number | null
   /** The machine's RAM in bytes, read while the panel is open. */
   memory?: HostMemory
+  /** CPU, Orca's own use and the busiest workspaces, read with the RAM. */
+  system?: HostSystem
+}
+
+/** One reading of the last 30 minutes: CPU and RAM in percent, null where there was none. */
+export interface HostPoint {
+  at: number
+  cpu: number | null
+  pressure: number | null
+  inUse: number | null
+}
+
+export interface HostSystem {
+  cores: number
+  /** The 1-minute load average. */
+  load1: number
+  /** Percent of all cores busy, 0–100, measured; null where nothing measures it (never an estimate). */
+  cpu: number | null
+  /** Who measured it: this Mac itself, or the server's own Agent Board or Fleet Monitor. */
+  source: 'here' | 'agent-board' | 'fleet-monitor' | null
+  /** Orca's own processes. `cpu` is percent of one core, as Activity Monitor counts it (it can pass 100). */
+  orca: { cpu: number; memory: number }
+  /** Workspaces using the most CPU (then RAM), at most three; `cpu` is percent of one core. */
+  busiest: { name: string; project: string; cpu: number; memory: number }[]
+  /** Readings of the last 30 minutes, taken while the panel was open. */
+  history: HostPoint[]
+  /** When this reading was taken. */
+  readAt: number
 }
 
 /**
@@ -280,7 +308,8 @@ export interface Snapshot {
 declare module 'orca' {
   interface PluginRequests {
     /** The current board; `watch` marks the panel as open so paired servers are read faster. */
-    'board.snapshot': { input: { watch?: boolean; fresh?: boolean }; output: Snapshot }
+    /** `devices`: the Devices list is open, so machines are read every few seconds. */
+    'board.snapshot': { input: { watch?: boolean; fresh?: boolean; devices?: boolean }; output: Snapshot }
     /** Shows the card's terminal in Orca. */
     'board.open': { input: { cardKey: string }; output: { ok: boolean; message?: string } }
     'board.icon': { input: { repoKey: string }; output: { src: string } | null }

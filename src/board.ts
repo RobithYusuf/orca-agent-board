@@ -1,13 +1,15 @@
 // The worker's state: every host's latest read, the board snapshot, jumping to a card and the
 // opt-in sync. Orca-free except for the injected dependencies, so tests run it with fakes.
+import type { HostPoint, HostSystem } from './protocol'
+import { latestReading, readerKeys, type RemoteReading } from './beacon'
 import type { BoardConfig, Card, GitAnswer, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
 import { isChanged, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
 import { DEFAULT_SYNC } from './protocol'
 import { DEVICE_COLORS, prettyHostName, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
-import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead } from './cli'
+import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead, listPlugins, pluginLogs } from './cli'
 import type { MacMemory } from './mac-memory'
 import type { StarSource } from './star'
-import { listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, panePlaceOf, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner, type LocalRevealer } from './cli'
+import { listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
 import { linkHost, parseRuns, parseWorkers, type Orchestration } from './runs'
 import { visibleTerminalsOf } from './cli'
 import { texts } from './i18n'
@@ -39,8 +41,6 @@ export interface BoardDeps {
   post: (snapshot: Snapshot) => void
   statusBar: (item: StatusBarItem) => void
   log: (message: string) => void
-  /** Shows a paired server's terminal in this Mac's Orca window. */
-  reveal?: LocalRevealer
   /** A desktop notification (Orca's notifications.show). */
   notify?: (title: string, body: string) => void
   /** RAM in use on this Mac as Activity Monitor counts it; null when it cannot be read (or this is not a Mac). */
@@ -53,7 +53,13 @@ export interface BoardDeps {
   gitIndex?: GitRunner
   /** Stars this plugin's repository with the GitHub CLI, when the footer link is pressed. */
   star?: StarSource
+  /** CPU busy on this Mac, measured; null when it cannot be read. */
+  cpu?: () => Promise<number | null>
 }
+
+/** Plugins on a paired server checked for one that writes its CPU and RAM: often while none does, so an install shows soon. */
+const READERS_FOUND_MS = 10 * 60000
+const READERS_NONE_MS = 60000
 
 interface HostRuntime {
   key: string
@@ -75,6 +81,14 @@ interface HostRuntime {
   memoryAt: number
   /** This Mac's own reading, beside Orca's figure. */
   inUse: MacMemory | null
+  /** Measured CPU at the last reading (this Mac, or a server's own Agent Board or Fleet Monitor); null for an estimate. */
+  cpu: number | null
+  cpuSource: 'here' | 'agent-board' | 'fleet-monitor' | null
+  /** A paired server's plugins that write their reading to their log, and when they were listed. */
+  readers: string[] | null
+  readersAt: number
+  /** CPU and RAM of the last 30 minutes, one point per reading while the panel is open. */
+  history: HostPoint[]
   /** Project icons by repo id. */
   icons: Record<string, string>
   iconsAt: number
@@ -106,6 +120,11 @@ export function hostMemory(orca: NonNullable<MemoryRead['host']>, mac: MacMemory
   return { ...orca, inUse: { used, percent: Math.round((used / mac.total) * 100), app, wired, compressed, cached } }
 }
 
+/** The device charts cover this much. */
+export const HISTORY_MS = 30 * 60000
+/** Thirty minutes of readings 5 s apart are 360 points; a few more for readings that came early. */
+const HISTORY_POINTS = 400
+
 const NO_FILES: GitFiles = {
   countLines: async () => null,
   untrackedDiff: async () => {
@@ -121,6 +140,8 @@ export const INTERVALS = {
   localEventThrottle: 1000,
   /** Runs and workers change slowly, and parentPaneKey already links most workers. */
   orchestrationWatched: 30000,
+  /** RAM and CPU of each machine while the Devices list is open, as often as Fleet Monitor reads them. */
+  memoryDevices: 5000,
   /** RAM of each machine and agent terminal, while the panel is open. */
   memory: 30000,
   /** Project icons change rarely. */
@@ -164,13 +185,15 @@ export function createBoard(deps: BoardDeps) {
   let envReadAt = 0
   let envInflight: Promise<void> | null = null
   let panelSeenAt = 0
+  /** When the panel last said its Devices list is open. */
+  let devicesSeenAt = 0
   let config: BoardConfig | null = null
   let syncError: string | null = null
   let lastBatchId: string | null = null
   let lastPosted = ''
-  // Where you are: the sessions on screen in this Mac's Orca window, and the card last opened from
-  // the board (`pinned`). Only a change of what is on screen moves the mark, so a paired server's
-  // session opened from the board stays marked while this Mac's own screen has not changed.
+  // Where you are: the sessions on screen in this Mac's Orca window, and the card of this Mac last
+  // opened from the board (`pinned`) until the window shows it. A paired server's session is never
+  // pinned: Orca decides which window shows it and does not say.
   let screenKeys: string[] = []
   let screenSeen: string | undefined
   let pinned: string | null = null
@@ -181,7 +204,7 @@ export function createBoard(deps: BoardDeps) {
   let starred = false
 
   function newHost(key: string, name: string, environment: string | null, order: number): HostRuntime {
-    return { key, name, environment, order, state: 'loading', readAt: null, lastTry: 0, read: null, inflight: null, dirty: false, orchestration: null, orchestrationAt: 0, needsSeen: null, memory: null, memoryAt: 0, inUse: null, icons: {}, iconsAt: 0, git: {}, gitAt: {}, gitBusy: false }
+    return { key, name, environment, order, state: 'loading', readAt: null, lastTry: 0, read: null, inflight: null, dirty: false, orchestration: null, orchestrationAt: 0, needsSeen: null, memory: null, memoryAt: 0, inUse: null, cpu: null, cpuSource: null, readers: null, readersAt: 0, history: [], icons: {}, iconsAt: 0, git: {}, gitAt: {}, gitBusy: false }
   }
 
   /** One staging at a time: clicks in two views (sidebar and wide tab) never interleave on the index. */
@@ -276,12 +299,24 @@ export function createBoard(deps: BoardDeps) {
   function refreshExtras(host: HostRuntime): void {
     if (!panelActive()) return
     const t = now()
-    if (!host.memoryAt || t - host.memoryAt >= INTERVALS.memory) {
+    const every = t - devicesSeenAt < PANEL_ACTIVE_MS ? INTERVALS.memoryDevices : INTERVALS.memory
+    if (!host.memoryAt || t - host.memoryAt >= every) {
       host.memoryAt = t
       void readMemory(run, host.environment)
-        .then((answer) => {
+        .then(async (answer) => {
           if (!answer.ok) return
           host.memory = parseMemory(answer.result)
+          if (!host.environment) {
+            host.cpu = deps.cpu ? await deps.cpu().catch(() => null) : null
+            host.cpuSource = host.cpu === null ? null : 'here'
+          } else {
+            // A paired server's own Agent Board or Fleet Monitor, when it runs there; else no CPU figure at all.
+            const remote = await remoteReading(host).catch(() => null)
+            host.cpu = remote?.cpu ?? null
+            host.cpuSource = remote && remote.cpu !== null ? remote.source : null
+            host.inUse = remote?.mac ?? null
+          }
+          recordPoint(host)
           publish()
         })
         .catch(() => undefined)
@@ -461,6 +496,47 @@ export function createBoard(deps: BoardDeps) {
     return [...hosts.values()].sort((a, b) => a.order - b.order)
   }
 
+  /** What a paired server says about itself in its plugin log, if that is current. */
+  async function remoteReading(host: HostRuntime): Promise<RemoteReading | null> {
+    const t = now()
+    const every = host.readers?.length ? READERS_FOUND_MS : READERS_NONE_MS
+    if (!host.readers || t - host.readersAt >= every) {
+      host.readersAt = t
+      const answer = await listPlugins(run, host.environment).catch(() => null)
+      if (answer?.ok) host.readers = readerKeys(answer.result)
+      else if (!host.readers) host.readers = []
+    }
+    for (const key of host.readers ?? []) {
+      const answer = await pluginLogs(run, key, host.environment).catch(() => null)
+      const reading = answer?.ok ? latestReading(answer.result, host.memory?.at ?? null) : null
+      if (reading) return reading
+    }
+    return null
+  }
+
+  /** Adds the reading just taken to the host's last 30 minutes. */
+  function recordPoint(host: HostRuntime): void {
+    const t = now()
+    const memory = host.memory?.host ?? null
+    const system = host.memory?.system ?? null
+    if (!memory && !system) return
+    const point: HostPoint = {
+      at: t,
+      cpu: host.cpu === null ? null : Math.round(host.cpu),
+      pressure: memory ? memory.percent : null,
+      inUse: memory ? (hostMemory(memory, host.inUse).inUse?.percent ?? null) : null
+    }
+    host.history = [...host.history.filter((p) => t - p.at <= HISTORY_MS && p.at <= t), point].slice(-HISTORY_POINTS)
+  }
+
+  function systemOf(host: HostRuntime): HostSystem | null {
+    const system = host.memory?.system
+    if (!system || host.state === 'offline') return null
+    const history = host.history.filter((p) => now() - p.at <= HISTORY_MS)
+    const cpu = host.cpu === null ? null : Math.round(host.cpu)
+    return { ...system, cpu, source: cpu === null ? null : host.cpuSource, history, readAt: history.at(-1)?.at ?? now() }
+  }
+
   function hostInfos(cfg: BoardConfig): HostInfo[] {
     return orderedHosts().map((host, index) => {
       const device = cfg.devices[host.key] ?? {}
@@ -473,7 +549,8 @@ export function createBoard(deps: BoardDeps) {
         state: host.state,
         ...(host.error ? { error: host.error } : {}),
         readAt: host.readAt,
-        ...(host.memory?.host && host.state !== 'offline' ? { memory: hostMemory(host.memory.host, host.inUse) } : {})
+        ...(host.memory?.host && host.state !== 'offline' ? { memory: hostMemory(host.memory.host, host.inUse) } : {}),
+        ...(systemOf(host) ? { system: systemOf(host)! } : {})
       }
     })
   }
@@ -700,9 +777,10 @@ export function createBoard(deps: BoardDeps) {
     return snapshot()
   }
 
-  async function snapshotFor(input: { watch?: boolean; fresh?: boolean }): Promise<Snapshot> {
+  async function snapshotFor(input: { watch?: boolean; fresh?: boolean; devices?: boolean }): Promise<Snapshot> {
     await loadConfig()
     if (input.watch) panelSeenAt = now()
+    if (input.watch && input.devices) devicesSeenAt = now()
     const neverRead = [...hosts.values()].some((h) => h.state === 'loading')
     if (input.fresh || neverRead || envReadAt === 0) {
       let timeout: ReturnType<typeof setTimeout> | undefined
@@ -731,19 +809,15 @@ export function createBoard(deps: BoardDeps) {
       return { ok: false, message: t.noTerminal }
     }
     if (host.state === 'offline') return { ok: false, message: t.deviceOffline }
-    if (host.environment && deps.reveal) {
-      // A paired server's session opens here, in this Mac's window, not on the other Mac's screen.
-      const shown = await showTerminal(run, terminal, host.environment).catch(() => null)
-      const place = shown?.ok ? panePlaceOf(shown.result) : null
-      if (place && (await deps.reveal(place, host.environment).catch(() => false))) return opened(cardKey)
-      log(`reveal on this Mac failed for ${host.name}; asking ${host.name}'s own window`)
-    }
+    // `orca terminal switch` and nothing else. For a paired server Orca decides where the session
+    // shows: in that server's own window when one is open there, otherwise in this one. Its answer
+    // does not say which, so nothing here is marked as where you are.
     const answer = await switchTerminal(run, terminal, host.environment)
     if (!answer.ok) return { ok: false, message: shortError(answer.error?.message) ?? t.orcaCannotOpen }
+    if (!host.environment) return opened(cardKey)
     const label = hostInfos(config ?? normalizeConfig(null)).find((h) => h.key === host.key)?.label ?? host.name
-    // Opened on the other Mac's own screen: you are not there, so nothing here is marked.
-    if (host.environment) return { ok: true, message: t.openedOnOther(label) }
-    return opened(cardKey)
+    const moved = (answer.result as { focus?: { navigated?: unknown } } | null)?.focus?.navigated
+    return moved === false ? { ok: false, message: t.notShown(label) } : { ok: true, message: t.openedPaired(label) }
   }
 
   /** "Bots › Lead": where a session sits in Orca's sidebar. */
@@ -867,8 +941,7 @@ export function createBoard(deps: BoardDeps) {
   /** The green cards: what is on screen (all of it, or one), or the card just opened from the board. */
   function hereKeys(cards: Card[]): string[] {
     const known = (key: string) => cards.some((c) => c.key === key)
-    // Opened from the board and not (yet) seen on this Mac's screen: a paired session, or the
-    // window has not switched yet.
+    // Opened from the board and not yet seen on this Mac's screen: the window has not switched yet.
     if (pinned && !screenKeys.includes(pinned)) return known(pinned) ? [pinned] : []
     if (config?.highlight === 'one') return [pinned ?? screenKeys[0]].filter((k): k is string => !!k && known(k))
     return screenKeys.filter(known)

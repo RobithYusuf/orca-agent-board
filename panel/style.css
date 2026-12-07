@@ -5,6 +5,10 @@
   --status-running: #2563eb;
   --status-stale: var(--orca-muted-foreground, #6b7280);
   --status-done: #15803d;
+  --health-ok: #16a34a;
+  --health-busy: #ca8a04;
+  --health-strained: #ea580c;
+  --health-critical: #dc2626;
   --device-0: #7c3aed;
   --device-1: #0d9488;
   --device-2: #db2777;
@@ -20,6 +24,10 @@
   --status-needs: #fb923c;
   --status-running: #60a5fa;
   --status-done: #4ade80;
+  --health-ok: #4ade80;
+  --health-busy: #facc15;
+  --health-strained: #fb923c;
+  --health-critical: #f87171;
   --device-0: #a78bfa;
   --device-1: #2dd4bf;
   --device-2: #f472b6;
@@ -72,10 +80,6 @@ button { cursor: pointer; }
   content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--orca-destructive);
 }
-.dev-list { display: grid; gap: 2px; }
-.dev-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; border-radius: 4px; }
-.dev-row input { margin: 0; accent-color: var(--orca-primary); }
-.dev-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dev-state { font-size: 11px; color: var(--orca-muted-foreground); }
 .dev-state.is-online { color: color-mix(in srgb, var(--status-done) 75%, var(--orca-foreground)); }
 .dev-state.is-offline { color: var(--orca-destructive); }
@@ -750,3 +754,90 @@ select, input[type="text"] {
 @container card (max-width: 215px) {
   .ram-chip { display: none; }
 }
+
+/* Devices: one line a machine. The list is one grid, so CPU, RAM and health line up down the rows,
+   each column as wide as its widest figure, and the name takes what is left. */
+.dev-box { container: devices / inline-size; }
+.dev-list { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; column-gap: 10px; row-gap: 2px; }
+.dev-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; padding: 0 2px; }
+.dev-row input { margin: 0; accent-color: var(--orca-primary); }
+.dev-main { all: unset; box-sizing: border-box; grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-width: 0; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.dev-main:hover, .dev-row.is-open .dev-main { background: color-mix(in srgb, var(--orca-foreground) 6%, transparent); }
+.dev-main:focus-visible { outline: 2px solid var(--orca-ring, var(--orca-primary)); outline-offset: 1px; }
+.dev-who { grid-column: 1; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dev-who .dot { flex: none; }
+.dev-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dev-cpu { grid-column: 2; }
+.dev-ram { grid-column: 3; }
+.dev-status { grid-column: 4; display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.dev-main > .icon { grid-column: 5; width: 13px; height: 13px; color: var(--orca-muted-foreground); }
+/* No figures (offline, or nothing read yet): the state takes the figures' room. */
+.dev-row.is-bare .dev-status { grid-column: 2 / 5; }
+.dev-status .dev-state { min-width: 0; }
+.dev-cpu, .dev-ram { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--orca-muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dev-label { font-size: 11px; color: var(--orca-muted-foreground); }
+.dev-cpu .ram-bar { width: 32px; }
+.dev-cpu .ram-text, .dev-ram .ram-text { margin-left: auto; text-align: right; }
+.dev-cpu.is-mid .ram-bar > span { background: var(--status-needs); }
+.dev-cpu.is-high .ram-bar > span { background: var(--orca-destructive); }
+.dev-cpu.is-none, .dev-ram.is-none { font-style: normal; opacity: .7; }
+.dev-age { min-width: 6ch; text-align: right; font-size: 11px; color: var(--orca-muted-foreground); font-variant-numeric: tabular-nums; }
+/* Health, as Fleet Monitor shows it: signal bars and a word in the level's colour. */
+.dev-health { --hc: var(--health-ok); display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--hc); }
+.dev-health.is-busy { --hc: var(--health-busy); }
+.dev-health.is-strained { --hc: var(--health-strained); }
+.dev-health.is-critical { --hc: var(--health-critical); }
+.sig { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 10px; }
+.sig i { width: 3px; border-radius: 1px; background: color-mix(in srgb, var(--hc) 30%, transparent); }
+.sig i:nth-child(1) { height: 3px; }
+.sig i:nth-child(2) { height: 5px; }
+.sig i:nth-child(3) { height: 7.5px; }
+.sig i:nth-child(4) { height: 10px; }
+.sig i.on { background: var(--hc); }
+/* As the list narrows it sheds, in this order: the age and a repeated unit; the bars; the health
+   word and the RAM label; the RAM total and the arrow; the CPU label. The figures stay. */
+@container devices (max-width: 579px) {
+  .dev-age, .ram-unit { display: none; }
+}
+@container devices (max-width: 499px) {
+  .dev-cpu .ram-bar, .dev-ram .ram-bar { display: none; }
+}
+@container devices (max-width: 409px) {
+  .dev-health-word, .dev-ram .dev-label { display: none; }
+}
+@container devices (max-width: 349px) {
+  .dev-list { column-gap: 8px; }
+  .ram-total, .dev-main > .icon { display: none; }
+  .ram-unit { display: inline; }
+}
+@container devices (max-width: 269px) {
+  .dev-cpu .dev-label { display: none; }
+}
+/* A device's details: two small charts of the last 30 minutes, then its facts. */
+.dev-detail { grid-column: 1 / -1; margin: 2px 0 6px 26px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--orca-foreground) 4%, transparent); display: grid; gap: 8px; }
+.dev-detail .hint { margin: 0; }
+.dev-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.dev-chart { display: grid; gap: 4px; min-width: 0; align-content: start; }
+.dev-chart-head { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--orca-muted-foreground); }
+.dev-chart-head strong { font-size: 15px; color: var(--orca-foreground); font-variant-numeric: tabular-nums; }
+.dev-chart-head strong.muted { font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); }
+.dev-chart-foot { font-size: 11px; color: var(--orca-muted-foreground); font-variant-numeric: tabular-nums; }
+.chart { --hc: var(--health-ok); position: relative; display: block; height: 30px; border-bottom: 1px solid color-mix(in srgb, var(--orca-foreground) 12%, transparent); }
+.chart.is-busy { --hc: var(--health-busy); }
+.chart.is-strained { --hc: var(--health-strained); }
+.chart.is-critical { --hc: var(--health-critical); }
+.chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.chart-line { fill: none; stroke: var(--hc); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.chart-area { fill: color-mix(in srgb, var(--hc) 18%, transparent); stroke: none; }
+.chart-dot { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--hc); }
+.dev-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; font-size: 11px; }
+.dev-facts dt { color: var(--orca-muted-foreground); }
+.dev-facts dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+.dev-busy { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.dev-busy li { display: grid; grid-template-columns: 1fr auto 52px; gap: 8px; }
+.dev-busy-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-busy-fig { text-align: right; color: var(--orca-muted-foreground); }
+.dev-install { display: grid; gap: 6px; }
+.dev-command { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dev-command code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; padding: 4px 6px; border-radius: 4px; font-size: 11px; background: color-mix(in srgb, var(--orca-foreground) 7%, transparent); user-select: all; }
+.dev-command .btn .icon { width: 12px; height: 12px; }

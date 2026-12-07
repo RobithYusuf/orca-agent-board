@@ -32,7 +32,7 @@ declare module 'node:fs/promises' {
 
 declare module 'node:os' {
   export function homedir(): string
-  export function cpus(): { model: string }[]
+  export function cpus(): { model: string; times: { user: number; nice: number; sys: number; idle: number; irq: number } }[]
   export function hostname(): string
   export function totalmem(): number
 }

@@ -3,7 +3,7 @@ import { newGitUi } from './git-view'
 import type { Card, Snapshot } from '../src/protocol'
 import { DEFAULT_SYNC } from '../src/protocol'
 import { agoText, durationText, texts } from '../src/i18n'
-import { bytes, bytesShort, cardMeta, cardPlace, DEFAULT_PREFS, filtersActive, normalizePrefs, ramFigure, readable, render, treeGroups, visibleCards, workspaceItems, type UiState } from './view'
+import { bytes, bytesShort, cardMeta, cardPlace, chart, DEFAULT_PREFS, deviceHealth, installCommand, filtersActive, normalizePrefs, ramFigure, readable, render, treeGroups, visibleCards, workspaceItems, type UiState } from './view'
 
 const NOW = Date.UTC(2026, 11, 7, 12)
 
@@ -95,9 +95,10 @@ test('the first view is simple: four columns, devices, three closed icons, no po
 
 test('the device button opens the list: status and show or hide its cards', () => {
   const html = render(ui({ popover: 'devices' }))
-  assert.ok(html.includes('data-action="filter-host" data-host="env-m4" checked><span class="dot is-offline"></span><span class="dev-name">M4 Pro</span><span class="dev-state is-offline" data-gx-tip="gone">offline</span>'))
+  assert.match(html, /data-action="filter-host" data-host="env-m4" aria-label="Tampilkan kartu M4 Pro" checked><button type="button" class="dev-main" data-action="device-details" data-host="env-m4" aria-expanded="false"[^>]*><span class="dev-who"><span class="dot is-offline"><\/span><span class="dev-name">M4 Pro<\/span><\/span><span class="dev-status"><span class="dev-state is-offline" data-gx-tip="gone">offline<\/span><\/span>/)
+  assert.match(html, /<div class="dev-row is-bare" style="--dc: var\(--device-\d+\)"><input type="checkbox" data-action="filter-host" data-host="env-m4"/, 'no figures: the state takes their room')
   const hidden = render(ui({ prefs: { ...DEFAULT_PREFS, hostsOff: ['env-pro'] }, popover: 'devices' }))
-  assert.ok(hidden.includes('data-host="env-pro" ><span class="dot is-online">'), 'a hidden device is unticked')
+  assert.match(hidden, /data-host="env-pro" aria-label="[^"]*" ><button/, 'a hidden device is unticked')
   assert.ok(!/data-action="toggle-filter"[^>]*data-active="true"/.test(hidden), 'the Filter icon is for project and cleared sessions')
 })
 
@@ -168,7 +169,7 @@ test('RAM: per device in the device list, per session in the details', () => {
   const hosts = snap.hosts.map((h) => (h.key === 'local' ? { ...h, memory: { used: 33.7 * 2 ** 30, total: 64 * 2 ** 30, percent: 49, kind: 'used' as const } } : h))
   const cards = snap.cards.map((c) => (c.key === 'local|a' ? { ...c, memory: 1.35 * 2 ** 30 } : c))
   const html = render({ ...base, snapshot: { ...snap, hosts, cards } })
-  assert.match(html, /<span class="dev-ram" data-gx-tip="RAM 49%: 33.7 GB dari 64 GB"><span class="ram-bar"><span style="width: 49%"><\/span><\/span><span class="ram-text">33.7 GB \/ 64 GB<\/span>/)
+  assert.match(html, /<span class="dev-ram" data-gx-tip="RAM 49%: 33.7 GB dari 64 GB"><span class="dev-label">RAM<\/span><span class="ram-bar"><span style="width: 49%"><\/span><\/span><span class="ram-text">33.7<span class="ram-unit"> GB<\/span><span class="ram-total"> \/ 64 GB<\/span><\/span><\/span>/)
   assert.ok(html.includes('Pemakaian RAM') && html.includes('1.4 GB'))
   assert.equal(bytes(640 * 2 ** 20), '640 MB')
   assert.equal(bytes(5.6 * 2 ** 30), '5.6 GB')
@@ -524,15 +525,17 @@ test('RAM in Devices has two modes: Orca\'s pressure (default), or RAM in use as
   const first = render({ ...base, snapshot: { ...snap, hosts } })
   assert.ok(first.includes('data-action="set-ram-mode" data-value="pressure"') && first.includes('aria-checked="true" data-action="set-ram-mode" data-value="pressure"'), 'pressure is the default')
   assert.ok(first.includes('data-gx-tip="Tekanan memori 54%: 34.6 GB dari 64 GB"'))
-  assert.ok(first.includes('34.6 GB / 64 GB') && first.includes('6.2 GB / 16 GB'))
+  // "34.6 GB / 64 GB", in the parts a narrow list can drop.
+  const ram = (used: string, total: string) => `${used}<span class="ram-unit"> GB</span><span class="ram-total"> / ${total} GB</span>`
+  assert.ok(first.includes(ram('34.6', '64')) && first.includes(ram('6.2', '16')))
   assert.ok(!first.includes('tidak tersedia'))
 
   const used = render({ ...base, snapshot: { ...snap, hosts }, prefs: { ...DEFAULT_PREFS, ramMode: 'used' } })
-  assert.ok(used.includes('56.9 GB / 64 GB'))
+  assert.ok(used.includes(ram('56.9', '64')))
   assert.match(used, /data-gx-tip="RAM terpakai 89%: 56.9 GB dari 64 GB\nApp 22.2 GB · Wired 7.8 GB · Terkompresi 26.9 GB\nCache file 6.2 GB \(tidak dihitung\)"/)
-  assert.match(used, /<span class="dev-ram is-none" data-gx-tip="RAM terpakai tidak tersedia untuk server berpasangan[^"]*">tidak tersedia<\/span>/)
-  assert.ok(used.includes('<p class="hint">RAM terpakai tidak tersedia untuk server berpasangan'), 'the reason is on the page, not only in a tooltip')
-  assert.ok(!used.includes('6.2 GB / 16 GB'), 'pressure is not passed off as RAM in use')
+  assert.match(used, /<span class="dev-ram is-none" data-gx-tip="RAM terpakai server berpasangan butuh angka dari server itu sendiri[^"]*" aria-label="RAM: tidak tersedia"><span class="dev-label">RAM<\/span><span class="ram-text">—<\/span><\/span>/)
+  assert.ok(used.includes('<p class="hint">RAM terpakai server berpasangan butuh angka dari server itu sendiri'), 'the reason is on the page, not only in a tooltip')
+  assert.ok(!used.includes(ram('6.2', '16')), 'pressure is not passed off as RAM in use')
 })
 
 test('Devices can be pinned: it stays open with nothing else open, and beside Filter', () => {
@@ -574,4 +577,69 @@ test('stored preferences: anything missing, of another type or oversized becomes
   const many = normalizePrefs({ collapsed: Array.from({ length: 5000 }, (_, i) => `k${i}`), hiddenProjects: ['x'.repeat(5000), 'ok'] })
   assert.equal(many.collapsed.length, 500)
   assert.deepEqual(many.hiddenProjects, ['ok'])
+})
+
+test('Devices: CPU and RAM under each name, health as Fleet Monitor judges it, details on a click', () => {
+  const base = ui({ popover: 'devices' })
+  const snap = base.snapshot!
+  const point = (minutesAgo: number, cpu: number | null) => ({ at: NOW - minutesAgo * 60000, cpu, pressure: 50, inUse: 60 })
+  const system = (cpu: number | null, source: 'here' | 'fleet-monitor' | null = cpu === null ? null : 'here') => ({
+    cores: 10, load1: 7.8, cpu, source, orca: { cpu: 9, memory: 2 * 2 ** 30 },
+    busiest: [{ name: 'search', project: 'shop', cpu: 87.1, memory: 1.8 * 2 ** 30 }],
+    history: [point(20, 30), point(19.5, 40), point(2, 70), point(1.5, cpu)], readAt: NOW - 4000
+  })
+  const hosts = snap.hosts.map((h) =>
+    h.key === 'local'
+      ? { ...h, memory: { used: 40 * 2 ** 30, total: 64 * 2 ** 30, percent: 90, kind: 'pressure' as const }, system: system(54) }
+      : h.key === 'env-pro'
+        ? { ...h, memory: { used: 4 * 2 ** 30, total: 16 * 2 ** 30, percent: 29, kind: 'pressure' as const }, system: system(null) }
+        : h
+  )
+  const html = render({ ...base, snapshot: { ...snap, hosts } })
+  assert.match(html, /<span class="dev-age" data-age="\d+">4 dtk lalu<\/span><span class="dev-health is-strained" data-gx-tip="Berat: tekanan memori 90% \(mulai 88%\)\. Sibuk mulai CPU 70%[^"]*"><span class="sig is-strained" aria-hidden="true"><i class="on"><\/i><i class="on"><\/i><i class="on"><\/i><i><\/i><\/span><span class="dev-health-word">Berat<\/span><\/span><\/span>/)
+  assert.match(html, /<span class="dev-health is-ok" data-gx-tip="OK: tekanan memori 29%\. Sibuk mulai CPU 70% atau memori 75%, berat mulai 85% atau 88%, kritis mulai 95%\.">/, 'the marks are told where the mark is')
+  assert.match(html, /<span class="dev-cpu is-none" data-gx-tip="Tidak ditebak\. Orca hanya melaporkan load average M1 Pro \(7\.8 pada 10 core\)[^"]*" aria-label="CPU: tidak terukur"><span class="dev-label">CPU<\/span><span class="ram-text">—<\/span><\/span>/, 'no CPU figure is made up from the load average')
+  assert.ok(html.includes('<p class="hint">— berarti belum terukur. Klik perangkatnya untuk melihat caranya.</p>'), 'the dash is explained on the page, in one short line')
+  // One line a device: who, CPU, RAM, health and the arrow, in one button.
+  assert.match(html, /<button type="button" class="dev-main" data-action="device-details" data-host="local"[^>]*><span class="dev-who">.*?<\/span><\/span><span class="dev-cpu"[^>]*>.*?<\/span><\/span><span class="dev-ram[^"]*"[^>]*>.*?<\/span><\/span><span class="dev-status">.*?<\/span><\/span><svg class="icon"[^>]*>.*?<\/svg><\/button>/)
+  assert.ok(!html.includes('dev-line') && !html.includes('dev-metrics'), 'no second line')
+  const inUse = render({ ...base, prefs: { ...DEFAULT_PREFS, ramMode: 'used' }, snapshot: { ...snap, hosts } })
+  assert.equal(inUse.split('<p class="hint">— berarti belum terukur.').length, 2, 'one line covers both dashes')
+  assert.ok(!inUse.includes('<p class="hint">RAM terpakai server berpasangan butuh'), 'not said twice')
+  const unmeasured = render({ ...base, snapshot: { ...snap, hosts: hosts.map((h) => (h.key === 'local' ? { ...h, system: system(null) } : h)) } })
+  assert.match(unmeasured, /data-gx-tip="CPU mesin ini sedang tidak bisa diukur, jadi tidak ada angka yang ditampilkan \(bukan perkiraan\)\. 10 core, load 7\.8\."/, 'this machine without a reading: no figure, and no advice meant for a server')
+  assert.ok(!html.includes('~'), 'nothing is marked as an estimate, because nothing is one')
+  assert.ok(!html.includes('class="dev-detail"'), 'details start closed')
+
+  const open = render({ ...base, device: 'local', snapshot: { ...snap, hosts } })
+  assert.match(open, /data-host="local" aria-expanded="true"/)
+  assert.match(open, /<div class="dev-chart-head"><span>CPU<\/span><strong>54%<\/strong><span class="muted">terukur<\/span><\/div><span class="chart is-ok">/)
+  assert.match(open, /10 core · load 7.8/)
+  assert.match(open, /<span class="dev-busy-name">shop › search<\/span><span class="dev-busy-fig"[^>]*>87%<\/span>/)
+  assert.ok(open.includes('<p class="hint">Berat: tekanan memori 90% (mulai 88%)</p>'), 'something is off: the detail says which figure')
+  assert.ok(!open.includes('<p class="hint">Sibuk mulai'), 'the marks are not repeated as a line in every detail')
+  assert.ok(open.includes('<p class="hint">30 menit terakhir, selama panel terbuka.</p>'))
+
+  const pairedOpen = render({ ...base, device: 'env-pro', snapshot: { ...snap, hosts } })
+  assert.match(pairedOpen, /<code>orca plugin install RobithYusuf\/orca-agent-board --environment &quot;m1-pro&quot;<\/code><button type="button" class="btn small" data-action="copy-text"/)
+  assert.ok(pairedOpen.includes('10 core · load 7.8'), 'the load average is shown as what it is')
+  assert.ok(pairedOpen.includes('<p class="hint">CPU dan RAM terpakai butuh Agent Board di M1 Pro. Jalankan di Mac ini, lalu setujui:</p>'), 'what the command is for, in one line')
+  assert.ok(!/<p class="hint">(OK|Sibuk|Berat|Kritis):/.test(pairedOpen.split('class="dev-detail"')[1] ?? ''), 'all well: no health line in the detail')
+  const pairedUsed = render({ ...base, device: 'env-pro', prefs: { ...DEFAULT_PREFS, ramMode: 'used' }, snapshot: { ...snap, hosts } })
+  assert.match(pairedUsed, /<div class="dev-chart-head"><span>Tekanan memori<\/span><strong>29%<\/strong><\/div>/, 'no RAM in use for it: the pressure Orca reports is charted, under its own name')
+  assert.equal(installCommand({ ...hosts[1], name: 'my server' }, hosts), 'orca plugin install RobithYusuf/orca-agent-board --environment=env-pro', 'a name that is not plain: the id')
+  const fleet = hosts.map((h) => (h.key === 'env-pro' ? { ...h, system: system(63, 'fleet-monitor') } : h))
+  const measured = render({ ...base, device: 'env-pro', snapshot: { ...snap, hosts: fleet } })
+  assert.match(measured, /data-gx-tip="CPU terpakai di M1 Pro, diukur di sana oleh Fleet Monitor\./)
+  assert.ok(measured.includes('<dt>Sumber</dt><dd>Fleet Monitor, berjalan di M1 Pro</dd>') && !measured.includes('class="dev-install"'), 'measured there: the source is named, no install hint')
+  const unknown = deviceHealth({ ...hosts[2] })
+  assert.equal(unknown, null, 'offline: no level')
+})
+
+test('a chart breaks where the panel was closed and ends in a dot', () => {
+  const svg = chart([{ at: NOW - 20 * 60000, value: 30 }, { at: NOW - 19 * 60000, value: 40 }, { at: NOW - 2 * 60000, value: 70 }, { at: NOW - 60000, value: null }, { at: NOW - 30000, value: 50 }], NOW, 'busy')
+  assert.equal((svg.match(/class="chart-line"/g) ?? []).length, 3, 'a long gap and a missing reading each break the line')
+  assert.match(svg, /^<span class="chart is-busy">/)
+  assert.match(svg, /class="chart-dot" style="left: 98\.3\d*%; top: 53\.3\d*%/)
+  assert.ok(!chart([], NOW, 'ok').includes('chart-dot'))
 })

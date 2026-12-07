@@ -99,6 +99,11 @@ export function fakeCli(answers: {
   workers?: Record<string, { runId: string; agentTerminalHandle: string }[]>
   /** The terminals on screen in this Mac's Orca window (several when it is split), asked on every call. */
   focused?: () => string | string[] | null
+  /** `diagnostics memory` per environment (`local` for this Mac). */
+  memory?: Record<string, unknown>
+  /** `plugin list` rows per environment, and `plugin logs` lines per `environment|pluginKey`. */
+  plugins?: Record<string, { pluginKey: string; status?: string }[]>
+  pluginLogs?: Record<string, { ts?: number; line: string }[]>
 }): CliRunner & { calls: string[][] } {
   const calls: string[][] = []
   const run = (async (args: readonly string[]) => {
@@ -134,6 +139,12 @@ export function fakeCli(answers: {
       const root = list.length > 1 ? { type: 'split', direction: 'horizontal', first: group(list[0], 1), second: group(list[1], 2) } : group(list[0], 1)
       return ok({ terminals: [], visualLayouts: [{ worktreeId: 'w', root }] })
     }
+    if (command === 'diagnostics memory') {
+      const answer = answers.memory?.[env ?? 'local']
+      return answer ? ok(answer) : fail('not_allowed', command)
+    }
+    if (command === 'plugin list') return ok({ plugins: answers.plugins?.[env ?? 'local'] ?? [] })
+    if (command === 'plugin logs') return ok({ pluginKey: args[2], lines: answers.pluginLogs?.[`${env ?? 'local'}|${args[2]}`] ?? [] })
     if (command === 'orchestration run-list') return ok({ runs: answers.runs?.[env ?? 'local'] ?? [] })
     if (command === 'orchestration worker-list') {
       const terminalState = args[args.indexOf('--terminal-state') + 1]

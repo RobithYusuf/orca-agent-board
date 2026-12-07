@@ -23,15 +23,15 @@ This Mac and every paired Orca server in one sidebar kanban: columns that follow
 <a href="#usage">Usage</a> ·
 <a href="#git-preview">Git preview</a> ·
 <a href="#agent-tree">Agent tree</a> ·
-<a href="#devices-and-ram-usage">Devices and RAM</a> ·
+<a href="#devices-cpu-ram-and-health">Devices</a> ·
 <a href="#what-it-reads-and-what-it-changes">Privacy and access</a> ·
 <a href="#limits">Limits</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero-light.png">
-  <img src="assets/readme/hero-dark.png" width="830" alt="Two Agent Board panels: the kanban with Needs you and Running cards, and a card opened to its staged files, changed files and commits.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero-light.webp">
+  <img src="assets/readme/hero-dark.webp" width="830" alt="Two Agent Board panels: the kanban with Needs you and Running cards, and a card opened to its staged files, changed files and commits.">
 </picture>
 
 <p><sub>The board, and one card opened to its git changes and commits, drawn by the real panel. Every image on this page shows invented sample data.</sub></p>
@@ -45,14 +45,14 @@ orca plugin install RobithYusuf/orca-agent-board
 ```
 
 > [!NOTE]
-> Agent Board is read-only towards agents: it never sends them text and never closes a session. The only things it changes are the git index when you press `+` or `−`, and Orca's Workspace board if you turn the sync on.
+> Agent Board is read-only towards agents: it never sends them text and never closes a session. Besides its own settings and log, the only things it changes are the git index when you press `+` or `−`, and Orca's Workspace board if you turn the sync on.
 
 ## What it shows
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/demo-dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/demo-light.gif">
-  <img src="assets/readme/demo-dark.gif" align="right" width="300" alt="The panel in use: the board, a search, a card's changes and commits, a commit's files, a diff, the Devices list with RAM, and the agent tree.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/demo-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/demo-light.webp">
+  <img src="assets/readme/demo-dark.webp" align="right" width="300" alt="The panel in use: the board, a search, a card's changes and commits, a commit's files, a diff, the Devices list with CPU and RAM, one device's details, and the agent tree.">
 </picture>
 
 Four columns, one per agent status:
@@ -76,10 +76,10 @@ The session you are looking at in Orca has a green outline. A desktop notificati
 ## Usage
 
 1. **Open it.** Pick Agent Board in Orca's right sidebar. Widen the sidebar and the columns sit side by side; for a full tab, choose **Agent Board (wide view)** from the tab bar's `+` menu.
-2. **Jump to a session.** Click a card. A session on a paired server opens in this Mac's window.
+2. **Jump to a session.** Click a card. For a session on a paired server, Orca picks the window: that server's own Orca window when one is open there, otherwise this one.
 3. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
 4. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to pick a project, hide projects or hide Orca Bots and chats.
-5. **Check your machines.** The **Devices** icon (laptop) lists every device with its RAM and connection. Untick one to hide its cards; the pin keeps the list open.
+5. **Check your machines.** The **Devices** icon (laptop) lists every device on one line: CPU, RAM and a health mark. Click one for its charts and details, untick it to hide its cards; the pin keeps the list open.
 6. **Change the view.** The two icons in the middle switch between the **kanban** and the **agent tree**; in kanban, the grid icon beside them opens **View** (by status or by project, per session or per workspace).
 7. **Settings** (gear): device names and colors, language (English or Indonesian), notifications, the git preview, and the optional sync.
 
@@ -88,9 +88,9 @@ The quiet **Star on GitHub** at the foot of the board stars this repository with
 ## Git preview
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/commit-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/commit-light.png">
-  <img src="assets/readme/commit-dark.png" align="right" width="320" alt="A card's git preview: two staged files, four changed files folded, and the newest commit opened with its message and its four files.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/commit-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/commit-light.webp">
+  <img src="assets/readme/commit-dark.webp" align="right" width="320" alt="A card's git preview: two staged files, four changed files folded, and the newest commit opened with its message and its four files.">
 </picture>
 
 For sessions on this Mac, the `±N` chip opens the workspace's git state under the card, laid out like Orca's Source Control:
@@ -107,9 +107,9 @@ The chip refreshes by itself every 15 seconds for active cards and every minute 
 ### Diffs
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/diff-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/diff-light.png">
-  <img src="assets/readme/diff-dark.png" align="right" width="320" alt="A diff inside a card: removed lines in red, added lines in green, with old and new line numbers.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/diff-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/diff-light.webp">
+  <img src="assets/readme/diff-dark.webp" align="right" width="320" alt="A diff inside a card: removed lines in red, added lines in green, with old and new line numbers.">
 </picture>
 
 Click a file to read its diff inside the card, with old and new line numbers. Long lines wrap to the card's width; the wrap button keeps them on one line instead. For an uncommitted file, the arrow button opens the same diff as an Orca tab.
@@ -119,9 +119,9 @@ Click a file to read its diff inside the card, with old and new line numbers. Lo
 ## Agent tree
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/tree-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/tree-light.png">
-  <img src="assets/readme/tree-dark.png" align="right" width="320" alt="The agent tree: a project with its sessions, one coordinator with two workers under it, each with a status badge.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/tree-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/tree-light.webp">
+  <img src="assets/readme/tree-dark.webp" align="right" width="320" alt="The agent tree: a project with its sessions, one coordinator with two workers under it, each with a status badge.">
 </picture>
 
 The tree shows who started whom: each coordinator with the workers it launched, grouped by project. The links come from Orca's own parent pane and, for orchestration runs, from the run's coordinator. Each card keeps its status badge, so you can see at a glance which worker is still running and which is done.
@@ -130,33 +130,42 @@ Groups with work going on are open; finished ones start folded.
 
 <br clear="right">
 
-## Devices and RAM usage
+## Devices: CPU, RAM and health
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/devices-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/devices-light.png">
-  <img src="assets/readme/devices-dark.png" align="right" width="320" alt="The Devices list: three machines, two connected and one offline, with RAM in use for this Mac and Pressure or In use switches.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/devices-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/devices-light.webp">
+  <img src="assets/readme/devices-dark.webp" align="right" width="320" alt="The Devices list: three machines, one line each with CPU, RAM and a health mark. The first is opened to its CPU and RAM charts, what its RAM in use is made of, Orca's own use and the three busiest workspaces.">
 </picture>
 
 Every paired Orca server appears by itself, with a label and a color you can change in Settings. An offline one is marked, and its last cards move to No update.
 
-The RAM figure has two modes:
+Each device is one line: **CPU**, **RAM** and a **health mark**, four bars like a signal meter. Click the line for its details:
 
-| Mode | What it is | Where |
+- CPU and RAM over the last 30 minutes, recorded while the panel is open,
+- cores and load average, and what the RAM in use is made of,
+- Orca's own CPU and RAM, and the three busiest workspaces.
+
+Health is the worse of CPU and memory, with Fleet Monitor's default marks: busy from CPU 70% or memory 75%, strained from 85% or 88%, critical from 95%.
+
+Every figure is measured. Where nothing measures one, the board shows `—` and says what would fill it, never a guess.
+
+| Figure | This Mac | A paired server |
 | --- | --- | --- |
-| **Pressure** (default) | Orca's own figure. On a Mac, memory pressure: what the system cannot hand back at once. | Every device |
-| **In use** | Memory used as Activity Monitor counts it: app memory, wired and compressed. | This Mac only |
+| **CPU** | Measured by the plugin | Needs Agent Board on that server |
+| **RAM, Pressure** (default) | Orca's own figure: on a Mac, what the system cannot hand back at once | The same |
+| **RAM, In use** | As Activity Monitor counts it: app memory, wired and compressed | Needs Agent Board on that server |
 
-A paired server shows "not available" in In use mode, with the reason, rather than a guessed number. Each card also shows the RAM of its own terminal.
+[Install it on the server](#on-a-paired-server-optional) and its worker writes those figures to its plugin log every 5 seconds, as numbers only; the board on this Mac reads the newest line. A server that runs [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) instead is read the same way. Each card also shows the RAM of its own terminal.
 
 <br clear="right">
 
 ## Filter, search and settings
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/filter-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/filter-light.png">
-  <img src="assets/readme/filter-dark.png" align="right" width="320" alt="The Filter: a project picker, one hidden project as a chip, and switches for Orca Bots and cleared sessions.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/filter-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/filter-light.webp">
+  <img src="assets/readme/filter-dark.webp" align="right" width="320" alt="The Filter: a project picker, one hidden project as a chip, and switches for Orca Bots and cleared sessions.">
 </picture>
 
 - **Search** matches titles, projects, workspaces, branches, agents, devices and what an agent is doing; every word must match.
@@ -179,16 +188,29 @@ Or in Orca: **Settings → Plugins → Add plugin → From a Git URL…**, and p
 
 Listing status: <https://www.onorca.dev/plugins/RobithYusuf/orca-agent-board>
 
+### On a paired server (optional)
+
+Cards, status, RAM pressure and load average of a paired server need nothing installed there. For its measured CPU and its RAM in use, install Agent Board on it as well. Run this on this Mac:
+
+```sh
+orca plugin install RobithYusuf/orca-agent-board --environment "<server name>"
+```
+
+Orca asks before it installs anything that runs code: the first run stops with `approval_required`, lists what the plugin would be granted on that server, and prints the exact command to run again with `--approve <fingerprint>`. The Devices details show the command with the server's name filled in.
+
 ## What it reads and what it changes
 
-Agent Board is a trusted-worker plugin: its worker is a Node process on your machine. This is everything it does.
+Agent Board is a trusted-worker plugin: its worker is a Node process on your machine. It talks to Orca only through the `orca` command line and the plugin API. This is everything it does.
 
 | | What | How |
 | --- | --- | --- |
-| Reads | Sessions, workspaces, terminals, runs, RAM and project icons, on this Mac and each paired server | Orca's own CLI: `worktree ps`, `terminal list`, `terminal show`, `orchestration run-list`, `orchestration worker-list`, `diagnostics memory`, `repo list`, `environment list` |
-| Reads | Memory in use on this Mac | `/usr/bin/vm_stat` |
+| Reads | Sessions, workspaces, terminals, runs, RAM, load and project icons, on this Mac and each paired server | Orca's own CLI: `worktree ps`, `terminal list`, `terminal show`, `orchestration run-list`, `orchestration worker-list`, `diagnostics memory`, `repo list`, `environment list` |
+| Reads | CPU busy on the machine it runs on | Node's `os.cpus()` counters; no program is started |
+| Reads | Memory in use on a Mac it runs on | `/usr/bin/vm_stat` |
+| Writes | Its own reading: time, cores, CPU busy and memory counts, every 5 seconds. Numbers only: no names, paths or sessions | One line in its own plugin log, which Orca keeps short |
+| Reads | The reading a paired server's own Agent Board or Fleet Monitor wrote | `orca plugin list`, `orca plugin logs`, each with `--environment` |
 | Reads | Git state of workspaces on this Mac | `git status`, `diff`, `log`, `diff-tree`, and untracked files inside the workspace |
-| On a click | Show a session, open a diff tab | `orca terminal switch`, `orca file diff`; a paired server's session is shown in this Mac's window through Orca's own runtime client (`terminal.reveal`) |
+| On a click | Show a session, open a diff tab | `orca terminal switch`, `orca file diff` |
 | On a click | Stage or unstage | `git add -A -- <paths>`, `git restore --staged -- <paths>`, `git rm --cached -r -q -- <paths>` |
 | Opt-in | Workspace board status | `orca worktree set --workspace-status` |
 | On a click | Star on GitHub | `gh api --method PUT /user/starred/RobithYusuf/orca-agent-board` |
@@ -216,7 +238,8 @@ GitHub has no link that stars a repository, so when the GitHub CLI (`gh`) is ins
 
 ## Limits
 
-- **Paired servers**: cards, status, RAM pressure and opening sessions work. The git preview and the In use RAM figure need the machine's own files, so they exist for this Mac only.
+- **Paired servers**: cards, status, RAM pressure, load average and opening sessions work with nothing installed there. Measured CPU and RAM in use need Agent Board (or Fleet Monitor) on the server; RAM in use is read on a Mac only. The git preview needs the machine's own files, so it exists for this Mac only.
+- **Opening a paired session**: Orca decides where it shows. While Orca's window is open on that server, the session shows there and not on this Mac.
 - **Orca Bots and chats** have no terminal that Orca's CLI can show. Their cards say where to find them in Orca's sidebar.
 - **The wide view tab** is a file tab, the only kind of centre tab a plugin can add. Orca creates an empty `untitled.agentboard` in the active workspace and shows that name and path on the tab; a plugin cannot change either. To keep the file out of `git status` everywhere, add `*.agentboard` to your global gitignore (`~/.config/git/ignore`).
 - Built and tested on macOS. Other platforms are untested.
@@ -231,17 +254,17 @@ orca plugin test .          # run the tests
 orca plugin validate .      # check the manifest
 ```
 
-The worker lives in `src/` (`worker.ts` wires it up, `board.ts` holds the state, `git.ts`, `cli.ts` and `star.ts` are the only places that start a program). The panel lives in `panel/`: `view.ts` renders the board as HTML from a snapshot, `app.ts` handles clicks. Both sides share `src/protocol.ts`.
+The worker lives in `src/` (`worker.ts` wires it up, `board.ts` holds the state, `git.ts`, `cli.ts`, `mac-memory.ts` and `star.ts` are the only places that start a program; `cpu.ts` measures the CPU and `beacon.ts` writes and reads the per-machine reading). The panel lives in `panel/`: `view.ts` renders the board as HTML from a snapshot, `app.ts` handles clicks. Both sides share `src/protocol.ts`.
 
 ## Credits
 
 - Icons from [Lucide](https://lucide.dev) (ISC License).
-- The In use memory figure follows Activity Monitor's definition, as [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) by mswdev does, and the README follows its layout.
+- The In use memory figure follows Activity Monitor's definition, as [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) by mswdev does. The health marks and the log line that carries a server's figures follow it too, and so does this README's layout.
 - Agent marks (Claude, Codex and others) belong to their owners and are shown only to tell agents apart.
 
 ## Ringkasan (Bahasa Indonesia)
 
-Agent Board menampilkan semua sesi agent di Orca sebagai papan kanban: Mac ini dan setiap server Orca yang dipasangkan, dengan label perangkat di tiap kartu. Kolomnya mengikuti status agent (Perlu kamu, Sedang jalan, Tanpa update, Selesai). Ada pratinjau git di bawah kartu (perubahan, commit, diff, stage), mode pohon agent, tampilan lebar, RAM per perangkat, filter, notifikasi, dan sinkron ke Workspace board Orca (mati secara bawaan). Plugin tidak pernah mengirim pesan ke agent atau menutup sesi. Bahasa antarmuka bisa diganti ke Indonesia di Settings.
+Agent Board menampilkan semua sesi agent di Orca sebagai papan kanban: Mac ini dan setiap server Orca yang dipasangkan, dengan label perangkat di tiap kartu. Kolomnya mengikuti status agent (Perlu kamu, Sedang jalan, Tanpa update, Selesai). Ada pratinjau git di bawah kartu (perubahan, commit, diff, stage), mode pohon agent, tampilan lebar, CPU, RAM dan kesehatan tiap perangkat (angka terukur, bukan perkiraan), filter, notifikasi, dan sinkron ke Workspace board Orca (mati secara bawaan). Plugin tidak pernah mengirim pesan ke agent atau menutup sesi. Bahasa antarmuka bisa diganti ke Indonesia di Settings.
 
 ## Licence
 

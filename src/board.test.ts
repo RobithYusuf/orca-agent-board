@@ -3,7 +3,7 @@ import { createBoard, INTERVALS, KEYS, shortError, type BoardDeps, type StatusBa
 import { DEFAULT_SYNC, type Snapshot } from './protocol'
 import { agent, fail, fakeCli, memoryStore, MIN, NOW, ok, ps, worktree } from './testing/fixtures'
 
-function setup(cli: ReturnType<typeof fakeCli>, store = memoryStore(), git?: BoardDeps['git'], gitIndex?: BoardDeps['git']) {
+function setup(cli: ReturnType<typeof fakeCli>, store = memoryStore(), git?: BoardDeps['git'], gitIndex?: BoardDeps['git'], extra: Partial<BoardDeps> = {}) {
   let clock = NOW
   const posts: Snapshot[] = []
   const bars: StatusBarItem[] = []
@@ -18,7 +18,8 @@ function setup(cli: ReturnType<typeof fakeCli>, store = memoryStore(), git?: Boa
     log: () => undefined,
     notify: (title, body) => notes.push({ title, body }),
     ...(git ? { git } : {}),
-    ...(gitIndex ? { gitIndex } : {})
+    ...(gitIndex ? { gitIndex } : {}),
+    ...extra
   }
   const board = createBoard(deps)
   return { board, store, posts, bars, notes, advance: (ms: number) => (clock += ms) }
@@ -132,42 +133,25 @@ test('Orca\'s long errors are cut to their first sentence', () => {
   assert.equal(shortError('x'.repeat(300))!.length, 158)
 })
 
-test('a paired server\'s session opens in this Mac\'s window; if that fails, on its own screen', async () => {
+test('a paired server\'s session opens through `orca terminal switch` alone; Orca picks the window', async () => {
+  let navigated: boolean | undefined = true
   const cli = fakeCli({
     environments: [ENVS[0]],
-    ps: { local: ps([]), 'env-pro': ps([worktree({ id: 'w', agents: [agent({ pane: 'b', state: 'done' })] })]) }
+    ps: { local: ps([]), 'env-pro': ps([worktree({ id: 'w', agents: [agent({ pane: 'b', state: 'done' })] })]) },
+    switch: () => ok(navigated === undefined ? {} : { focus: { navigated } })
   })
-  const revealed: string[] = []
-  let works = true
-  const store = memoryStore()
-  const deps: BoardDeps = {
-    run: cli,
-    store,
-    now: () => NOW,
-    localLabel: 'M1 Max',
-    post: () => undefined,
-    statusBar: () => undefined,
-    log: () => undefined,
-    reveal: async (place, env) => {
-      revealed.push(`${env}:${place.tabId}`)
-      return works
-    }
-  }
-  const showAnswer = cli
-  const run = (async (args: readonly string[], timeout: number) =>
-    args[0] === 'terminal' && args[1] === 'show'
-      ? ok({ terminal: { worktreeId: 'w', tabId: 'tab1', leafId: 'leaf1' } })
-      : showAnswer(args, timeout)) as typeof cli
-  const board = createBoard({ ...deps, run })
+  const board = createBoard({ run: cli, store: memoryStore(), now: () => NOW, localLabel: 'M1 Max', post: () => undefined, statusBar: () => undefined, log: () => undefined })
   await board.snapshotFor({})
-  assert.deepEqual(await board.open('env-pro|b'), { ok: true })
-  assert.deepEqual(revealed, ['env-pro:tab1'])
-  assert.ok(!cli.calls.some((c) => c[1] === 'switch'), 'no switch on the other Mac')
-  works = false
-  const fallback = await board.open('env-pro|b')
-  assert.equal(fallback.ok, true)
-  assert.match(fallback.message ?? '', /M1 Pro's Orca window/)
+  const shown = await board.open('env-pro|b')
+  assert.equal(shown.ok, true)
+  assert.match(shown.message ?? '', /in M1 Pro's own Orca window if one is open there, otherwise here/)
   assert.deepEqual(cli.calls.at(-1), ['terminal', 'switch', '--terminal', 'term_b', '--environment', 'env-pro'])
+  navigated = false
+  const nowhere = await board.open('env-pro|b')
+  assert.equal(nowhere.ok, false, 'Orca says no window moved: that is told, not passed off as opened')
+  assert.match(nowhere.message ?? '', /could not show this session/)
+  navigated = undefined
+  assert.equal((await board.open('env-pro|b')).ok, true, 'an answer without that field is taken as shown')
 })
 
 test('where you are: the sessions on screen in Orca, or the card last opened from the board', async () => {
@@ -181,18 +165,15 @@ test('where you are: the sessions on screen in Orca, or the card last opened fro
     }
   })
   let t = NOW
-  const run = (async (args: readonly string[], timeout: number) =>
-    args[0] === 'terminal' && args[1] === 'show' ? ok({ terminal: { worktreeId: 'w', tabId: 'tab1', leafId: 'leaf1' } }) : cli(args, timeout)) as typeof cli
   const store = memoryStore()
   const board = createBoard({
-    run,
+    run: cli,
     store,
     now: () => t,
     localLabel: 'M1 Max',
     post: () => undefined,
     statusBar: () => undefined,
-    log: () => undefined,
-    reveal: async () => true
+    log: () => undefined
   })
   const here = async () => (await board.snapshotFor({ watch: true })).here
   const step = async () => {
@@ -203,9 +184,7 @@ test('where you are: the sessions on screen in Orca, or the card last opened fro
   await step()
   assert.deepEqual(await here(), ['local|a'])
   await board.open('env-pro|r')
-  assert.deepEqual(await here(), ['env-pro|r'], 'a paired session opened here is where you are')
-  await step()
-  assert.deepEqual(await here(), ['env-pro|r'], "this Mac's screen did not change, so the mark stays")
+  assert.deepEqual(await here(), ['local|a'], 'Orca picks the window for a paired session, so it is not marked as where you are')
   focus = 'term_b'
   await step()
   assert.deepEqual(await here(), ['local|b'], 'you clicked another terminal in Orca')
@@ -609,4 +588,65 @@ test('the footer star: only with the GitHub CLI, only when asked, and remembered
   assert.equal(store.data[KEYS.starred], true)
   // A new worker (Orca restarted) still knows.
   assert.deepEqual((await createBoard(deps).snapshotFor({})).star, { cli: true, done: true })
+})
+
+test('CPU: measured on this Mac; a paired server shows none until its own Agent Board or Fleet Monitor reports; 30 minutes kept', async () => {
+  const GB = 2 ** 30
+  const memory = (load: number) => ({ collectedAt: NOW, host: { totalMemory: 64 * GB, usedMemory: 30 * GB, memoryUsagePercent: 47, availableMemorySource: 'memory-pressure', cpuCoreCount: 8, loadAverage1m: load }, app: { cpu: 9, memory: 5 }, worktrees: [] })
+  const logs: Record<string, { line: string }[]> = {}
+  const plugins: Record<string, { pluginKey: string; status?: string }[]> = { 'env-pro': [] }
+  const cli = fakeCli({ environments: [ENVS[0]], ps: { local: ps([]), 'env-pro': ps([]) }, memory: { local: memory(2), 'env-pro': memory(6) }, plugins, pluginLogs: logs })
+  let measured = 41.6
+  const { board, advance } = setup(cli, memoryStore(), undefined, undefined, { cpu: async () => measured })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+  const read = async (devices = false) => {
+    await board.snapshotFor({ watch: true, devices })
+    await board.tick()
+    await settle()
+    return board.snapshotFor({ watch: true, devices })
+  }
+  let snap = await read()
+  const local = snap.hosts.find((h) => h.key === 'local')!.system!
+  let paired = snap.hosts.find((h) => h.key === 'env-pro')!
+  assert.deepEqual([local.cpu, local.source, local.cores], [42, 'here', 8])
+  assert.deepEqual([paired.system!.cpu, paired.system!.source, paired.system!.load1], [null, null, 6], 'a load of 6 on 8 cores is not turned into a CPU figure')
+  assert.equal(paired.memory?.inUse, undefined)
+  assert.deepEqual(local.orca, { cpu: 9, memory: 5 })
+  assert.deepEqual([local.history.length, local.history[0].cpu, local.history[0].pressure], [1, 42, 47])
+  assert.equal(paired.system!.history[0].cpu, null)
+
+  // Devices open: read every few seconds, not every 30. Fleet Monitor now runs on the server.
+  measured = 80
+  plugins['env-pro'] = [{ pluginKey: 'mswdev.fleet-monitor', status: 'running' }, { pluginKey: 'acme.notes', status: 'running' }]
+  const mm = { t: 64 * GB, u: 20 * GB, a: 12 * GB, w: 5 * GB, c: 3 * GB, k: 9 * GB, ps: 16384 }
+  logs['env-pro|mswdev.fleet-monitor'] = [{ line: 'something else' }, { line: `FLEETMON1 ${JSON.stringify({ v: 1, r: 'ab', q: 1, t: NOW - 3000, iv: 5000, n: 8, c: 63.4, mt: 64 * GB, mf: 1, mm })}` }]
+  advance(60000)
+  cli.calls.length = 0
+  snap = await read(true)
+  // The server's clock (collectedAt = NOW) judges the reading, not this Mac's, which has moved on a minute.
+  paired = snap.hosts.find((h) => h.key === 'env-pro')!
+  assert.deepEqual([paired.system!.cpu, paired.system!.source], [63, 'fleet-monitor'])
+  assert.deepEqual([paired.memory!.inUse!.used, paired.memory!.inUse!.percent], [20 * GB, 31])
+  assert.deepEqual(snap.hosts[0].system!.history.map((p) => p.cpu), [42, 80])
+  assert.equal(snap.hosts[0].system!.readAt, snap.hosts[0].system!.history[1].at)
+  assert.ok(cli.calls.some((c) => c.join(' ') === 'plugin logs mswdev.fleet-monitor --environment env-pro'))
+  assert.ok(!cli.calls.some((c) => c[0] === 'plugin' && !c.includes('--environment')), 'this Mac is measured directly, its plugin log is not read')
+
+  // Agent Board on the server wins over Fleet Monitor; a stale line counts as no reading.
+  plugins['env-pro'] = [{ pluginKey: 'mswdev.fleet-monitor', status: 'running' }, { pluginKey: 'robithyusuf.agent-board', status: 'running' }]
+  logs['env-pro|robithyusuf.agent-board'] = [{ line: `AGENTBOARD1 ${JSON.stringify({ v: 1, r: 'cd', q: 9, t: NOW - 1000, iv: 5000, n: 8, c: 12.2 })}` }]
+  advance(11 * MIN)
+  snap = await read(true)
+  paired = snap.hosts.find((h) => h.key === 'env-pro')!
+  assert.deepEqual([paired.system!.cpu, paired.system!.source], [12, 'agent-board'])
+  assert.equal(paired.memory?.inUse, undefined, 'that line carried no RAM figures: none are shown')
+  logs['env-pro|robithyusuf.agent-board'] = [{ line: `AGENTBOARD1 ${JSON.stringify({ v: 1, r: 'cd', q: 10, t: NOW - 60000, iv: 5000, n: 8, c: 99 })}` }]
+  logs['env-pro|mswdev.fleet-monitor'] = []
+  advance(INTERVALS.memoryDevices)
+  snap = await read(true)
+  assert.equal(snap.hosts.find((h) => h.key === 'env-pro')!.system!.cpu, null, 'a reading a minute old on the server\'s clock is not shown')
+
+  advance(31 * MIN)
+  snap = await read()
+  assert.equal(snap.hosts[0].system!.history.length, 1, 'readings older than 30 minutes are dropped')
 })
