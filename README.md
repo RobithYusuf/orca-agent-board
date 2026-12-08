@@ -75,7 +75,7 @@ The session you are looking at in Orca has a green outline. A desktop notificati
 
 ## Usage
 
-1. **Open it.** Pick Agent Board in Orca's right sidebar. Widen the sidebar and the columns sit side by side; for a full tab, choose **Agent Board (wide view)** from the tab bar's `+` menu.
+1. **Open it.** Pick Agent Board in Orca's right sidebar. Widen the sidebar and Needs you, Running and No update sit side by side, with Done below them as one-line rows; for a full tab, choose **Agent Board (wide view)** from the tab bar's `+` menu.
 2. **Jump to a session.** Click a card. For a session on a paired server, Orca picks the window: that server's own Orca window when one is open there, otherwise this one.
 3. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
 4. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to pick a project, hide projects or hide Orca Bots and chats.

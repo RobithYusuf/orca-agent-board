@@ -111,6 +111,8 @@ export interface UiState {
   donePage?: number
   /** Finished cards per page: as many as fit the screen, measured by the panel. */
   donePageSize?: number
+  /** The columns Done is laid out in when the board is very wide (1 to 3), as the panel's styles say. */
+  doneColumns?: number
   /** Loaded project icons: `repoKey` -> CSS class holding the picture. */
   repoIcons?: Record<string, string>
   /** The card whose RAM note is open (opened by a click, closed by the next one). */
@@ -122,6 +124,8 @@ export interface UiState {
   /** The footer's star: being sent, or it could not be done from here (the link then opens the page). */
   starring?: boolean
   starFailed?: boolean
+  /** The star was given in this visit: the footer says thank you until the panel closes. */
+  starThanks?: boolean
   /** The device whose details are open in Devices. */
   device?: string | null
   /** Text just copied (the install command), shown as "Copied" for a moment. */
@@ -758,7 +762,7 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
   const place = cardPlace(card, showProject)
   const body = compact
     ? `<span class="card-top"><span class="card-title" data-gx-tip="${esc(card.title)}">${esc(card.title)}</span>${corner}</span>
-    <span class="card-meta"><span class="meta-text">${place ? `<span class="where">${place}</span>` : ''}</span>${flags}<span class="agent" data-gx-tip="${esc(agentName(card.agent))}">${agentIcon(card.agent)}</span>${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
+    <span class="card-meta"><span class="meta-text">${place ? `<span class="where">${place}</span>` : ''}</span>${flags ? `<span class="flags">${flags}</span>` : ''}<span class="agent" data-gx-tip="${esc(agentName(card.agent))}">${agentIcon(card.agent)}</span>${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
     : `${cardHead(place, card.title, corner)}
     ${cardLine(card)}
     <span class="card-meta">${showStatus ? statusPill(card.column) : ''}<span class="meta-text">${cardMeta(card)}</span>${flags}${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
@@ -837,9 +841,17 @@ function columnsView(list: Entry[], state: UiState): string {
     const page = Math.min(Math.max(0, state.donePage ?? 0), pages - 1)
     const shown = column === 'done' ? items.slice(page * size, (page + 1) * size) : items
     const toggle = pages > 1 ? pager(page, pages) : ''
+    // Wide, Done is a list in two or three columns read top to bottom. Each is its own element,
+    // so a row that opens its details pushes down its own column only.
+    const columns = column === 'done' && shown.length > 0 ? Math.max(1, Math.min(3, state.doneColumns ?? 1)) : 1
+    const each = Math.ceil(shown.length / columns)
+    const cards =
+      columns > 1
+        ? Array.from({ length: columns }, (_, i) => `<div class="done-col">${shown.slice(i * each, (i + 1) * each).map((e) => e.html).join('')}</div>`).join('')
+        : shown.map((e) => e.html).join('')
     return `<section class="column col-${column}${items.length === 0 ? ' is-empty' : ''}" aria-label="${label(column)}" data-column="${column}">
   <h2 class="column-head"><span class="col-dot"></span>${label(column)}<span class="count">${items.length}</span></h2>
-  <div class="column-body">${shown.map((e) => e.html).join('')}${toggle}</div>
+  <div class="column-body">${cards}${toggle}</div>
 </section>`
   }).join('')}</div>`
 }
@@ -1043,7 +1055,8 @@ function searchBar(query: string): string {
 function footer(state: UiState): string {
   const star = state.snapshot?.star
   const note = (text: string, cls = '') => `<span class="foot-note${cls}">${icon('star')}${text}</span>`
-  if (star?.done) return `<footer class="foot">${note(T.starred, ' is-done')}</footer>`
+  // Thanked once, in the visit where the star was given; after that the footer is gone.
+  if (star?.done) return state.starThanks ? `<footer class="foot">${note(T.starred, ' is-done')}</footer>` : ''
   if (state.starring) return `<footer class="foot">${note(T.starring)}</footer>`
   const cli = star?.cli === true && !state.starFailed
   const link = `<button type="button" class="link" data-action="${cli ? 'star-repo' : 'open-repo'}" data-gx-tip="${esc(cli ? T.starTipCli(REPOSITORY) : T.starTipOpen)}">${state.starFailed ? '' : icon('star')}${state.starFailed ? T.openOnGitHub : T.starOnGitHub}</button>`

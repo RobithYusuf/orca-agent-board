@@ -140,20 +140,50 @@ select, input[type="text"] {
 .col-done { --col: var(--status-done); }
 .column.is-empty .column-head { opacity: .55; margin-bottom: 0; }
 .column-body { display: grid; gap: 6px; }
+.col-done .column-body { --done-columns: 1; }
+.done-col { display: grid; align-content: start; min-width: 0; }
 .more { border: 0; background: none; color: var(--orca-muted-foreground); padding: 2px 0; text-align: left; font-size: 11.5px; }
 .more:hover { color: var(--orca-foreground); }
 
-/* Wide sidebar: the four columns side by side, each scrolling on its own. Below 760px they
-   would be too narrow to read, so they stay stacked. */
+/* Wide sidebar or tab: what is live (needs you, running, no update) on top, three columns that
+   each scroll on their own; what is done below, a list across the whole width. Below 760px the
+   columns would be too narrow to read, so they stay stacked. */
 @container board (min-width: 760px) {
-  /* Columns with cards share the width; an empty one shrinks to its heading. */
-  .columns { display: flex; align-items: flex-start; }
-  .column { flex: 1 1 0; min-width: 0; }
-  .column.is-empty { flex: 0 0 auto; }
-  .column.is-empty .column-head { margin-bottom: 6px; }
-  .column-body { max-height: calc(100vh - 120px); overflow-y: auto; padding-right: 2px; }
+  .columns { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 16px; align-items: start; }
+  .column { min-width: 0; }
+  .col-done { grid-column: 1 / -1; }
+  .column:not(.col-done) .column-body { max-height: 56vh; overflow-y: auto; padding-right: 2px; }
   .group-body { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+
+  /* Done: one line a session, the same columns down every row. A hairline instead of a card. */
+  .col-done .column-body { grid-template-columns: repeat(var(--done-columns), minmax(0, 1fr)); gap: 0 28px; align-items: start; }
+  .col-done .pager { grid-column: 1 / -1; }
+  .col-done .card { background: transparent; border-color: transparent transparent color-mix(in srgb, var(--orca-border) 70%, transparent); border-radius: 0; }
+  .col-done .card:hover { background: color-mix(in srgb, var(--orca-foreground) 5%, transparent); border-color: transparent transparent color-mix(in srgb, var(--orca-border) 70%, transparent); }
+  /* A row that is where you are, or that has its git preview or details open, is a card again. */
+  .col-done .card.is-here { border-color: color-mix(in srgb, var(--status-done) 60%, var(--orca-border)); border-radius: calc(var(--radius) - 2px); }
+  .col-done .card.has-git, .col-done .card:has(.expand[aria-expanded="true"]) { background: var(--orca-card); border-color: var(--orca-border); border-radius: var(--radius); }
+  .col-done .card.is-compact .card-main {
+    grid-template-columns: 12px minmax(0, 1fr) auto 54px 50px minmax(0, min(27%, 240px)) 96px minmax(52px, auto);
+    gap: 0 10px; align-items: center; padding-top: 5px; padding-bottom: 5px;
+  }
+  /* The two lines of a finished card become one: every part takes its own column of the row. */
+  .col-done .card.is-compact .card-top, .col-done .card.is-compact .card-meta { display: contents; }
+  .col-done .card.is-compact .card-top > *, .col-done .card.is-compact .card-meta > * { grid-row: 1; }
+  .col-done .card.is-compact .agent { grid-column: 1; }
+  .col-done .card.is-compact .card-title { grid-column: 2; }
+  .col-done .card.is-compact .flags { grid-column: 3; display: inline-flex; gap: 4px; }
+  .col-done .card.is-compact .git-chip { grid-column: 4; justify-self: end; margin: 0; }
+  .col-done .card.is-compact .ram-chip { grid-column: 5; justify-self: end; margin: 0; }
+  .col-done .card.is-compact .meta-text { grid-column: 6; }
+  .col-done .card.is-compact .device { grid-column: 7; margin-left: 0; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .col-done .card.is-compact .ago, .col-done .card.is-compact .open-note { grid-column: 8; justify-self: end; }
+  .col-done .card.is-compact .expand { top: 2px; }
 }
+/* Wider still, Done reads top to bottom in two columns, then three: the panel reads the number
+   here and draws that many (`.done-col`). A row needs about 740px to keep its title readable. */
+@container board (min-width: 1560px) { .col-done .column-body { --done-columns: 2; } }
+@container board (min-width: 2360px) { .col-done .column-body { --done-columns: 3; } }
 
 /* ---- cards ---- */
 .card {
@@ -178,9 +208,11 @@ select, input[type="text"] {
 .ask-text, .doing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ago.is-waiting { color: color-mix(in srgb, var(--status-needs) 80%, var(--orca-foreground)); font-weight: 500; }
 .card.is-offline::before { opacity: .5; }
-/* Finished cards: two quiet lines. */
+/* Finished cards: two quiet lines, the title a step softer than a live card's. */
 .card.is-compact .card-main { gap: 1px; padding-top: 6px; padding-bottom: 6px; }
-.card.is-compact .card-title { font-weight: 450; }
+.card.is-compact .card-title { font-weight: 450; color: color-mix(in srgb, var(--orca-foreground) 72%, var(--orca-muted-foreground)); }
+.card.is-compact.is-here .card-title { color: var(--orca-foreground); }
+.flags { display: contents; }
 .card.is-compact .where { color: var(--orca-muted-foreground); opacity: 1; }
 .card.is-compact .where .project-name, .card.is-compact .where .ws-name { font-weight: 400; }
 .card-meta .agent .agent-icon { display: block; }
@@ -493,6 +525,8 @@ select, input[type="text"] {
 }
 .git-chip .icon { width: 11px; height: 11px; }
 .git-chip.has-changes { color: color-mix(in srgb, var(--git-modified) 85%, var(--orca-foreground)); }
+/* Finished work is not waiting on its changes: the count stays, the color goes. */
+.card.is-compact .git-chip.has-changes:not(:hover):not(.is-open) { color: var(--orca-muted-foreground); }
 .git-chip:hover, .git-chip.is-open { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .git-chip + .ram-chip, .git-chip + .device { margin-left: 0; }
 /* Git colors for the chip, as Orca's own: light theme first, dark below. */

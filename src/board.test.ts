@@ -144,7 +144,7 @@ test('a paired server\'s session opens through `orca terminal switch` alone; Orc
   await board.snapshotFor({})
   const shown = await board.open('env-pro|b')
   assert.equal(shown.ok, true)
-  assert.match(shown.message ?? '', /in M1 Pro's own Orca window if one is open there, otherwise here/)
+  assert.equal(shown.message, "Opened in Orca on M1 Pro. While Orca is open there, the session shows on M1 Pro's screen, not here.")
   assert.deepEqual(cli.calls.at(-1), ['terminal', 'switch', '--terminal', 'term_b', '--environment', 'env-pro'])
   navigated = false
   const nowhere = await board.open('env-pro|b')
@@ -156,13 +156,17 @@ test('a paired server\'s session opens through `orca terminal switch` alone; Orc
 
 test('where you are: the sessions on screen in Orca, or the card last opened from the board', async () => {
   let focus: string | string[] | null = 'term_a'
+  // This Mac's window on a paired server's workspace: no workspace of this Mac is the open one.
+  let away = false
   const cli = fakeCli({
     environments: [ENVS[0]],
     focused: () => focus,
-    ps: {
-      local: ps([worktree({ id: 'w1', active: true, agents: [agent({ pane: 'a', state: 'working' }), agent({ pane: 'b', state: 'done' }), agent({ pane: 'c', state: 'done' })] })]),
-      'env-pro': ps([worktree({ id: 'w', agents: [agent({ pane: 'r', state: 'done' })] })])
-    }
+    ps: (environment) =>
+      ok(
+        environment
+          ? ps([worktree({ id: 'w', active: true, agents: [agent({ pane: 'r', state: 'done' })] })])
+          : ps([worktree({ id: 'w1', active: !away, agents: [agent({ pane: 'a', state: 'working' }), agent({ pane: 'b', state: 'done' }), agent({ pane: 'c', state: 'done' })] })])
+      )
   })
   let t = NOW
   const store = memoryStore()
@@ -208,6 +212,24 @@ test('where you are: the sessions on screen in Orca, or the card last opened fro
   focus = ['term_b', 'term_a']
   await step()
   assert.deepEqual(await here(), ['local|b'], 'the board\'s pick left the screen: the first pane')
+
+  // The window moves to a session of the paired server. No card of this Mac stays green, and the
+  // server's card is not marked either: it reports its own window, not this one.
+  away = true
+  for (let i = 0; i < 3; i++) await step()
+  assert.deepEqual(await here(), [], 'on a paired server, nothing of this Mac is where you are')
+  await board.open('local|b')
+  assert.deepEqual(await here(), ['local|b'], 'opened from the board: marked while the window comes back')
+  // The open panel keeps asking; 12 seconds later the window is still away.
+  for (let i = 0; i < 5; i++) {
+    await step()
+    await here()
+  }
+  assert.deepEqual(await here(), [], 'the window never came back')
+  away = false
+  focus = 'term_a'
+  for (let i = 0; i < 3; i++) await step()
+  assert.deepEqual(await here(), ['local|a'], 'back on this Mac')
   const asked = cli.calls.filter((c) => c[0] === 'terminal' && c[1] === 'list')
   assert.ok(asked.length > 0 && asked.every((c) => !c.includes('--environment') && c.includes('id:w1')), "only this Mac's open workspace is asked")
 })

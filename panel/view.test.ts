@@ -161,6 +161,13 @@ test('Done shows ten cards a page, with a pager', () => {
   const fitted = render(ui({ snapshot: snapshot(cards), donePageSize: 15 }))
   assert.equal((fitted.match(/class="card is-done/g) ?? []).length, 15, 'as many as fit the screen')
   assert.ok(fitted.includes('>1 / 2<'))
+  assert.ok(!fitted.includes('class="done-col"'), 'one column: the cards sit in the column itself')
+  // Very wide, Done is a list in columns read top to bottom: 15 cards in two columns are 8 and 7.
+  const wide = render(ui({ snapshot: snapshot(cards), donePageSize: 15, doneColumns: 2 }))
+  const cols = wide.split('class="done-col"').slice(1).map((part) => (part.split('</div>')[0]!.match(/class="card is-done/g) ?? []).length)
+  assert.deepEqual(cols, [8, 7])
+  assert.ok(wide.indexOf('Sesi d7<') < wide.indexOf('class="done-col"', wide.indexOf('class="done-col"') + 1) && wide.indexOf('Sesi d8<') > wide.indexOf('class="done-col"', wide.indexOf('class="done-col"') + 1), 'the first column ends with the eighth card')
+  assert.ok(wide.indexOf('class="pager"') > wide.lastIndexOf('class="done-col"'), 'the pager after the columns')
 })
 
 test('RAM: per device in the device list, per session in the details', () => {
@@ -304,6 +311,10 @@ test('status accent on active cards; finished cards on the kanban are two quiet 
   const done = article('local|d')
   assert.ok(done.includes('is-compact') && !done.includes('card-msg'), 'no message line on a finished card')
   assert.ok(done.includes('class="where"') && done.includes('class="device"'), 'still says where and on which device')
+  // The wide view lays a finished card out as one row: its flags must be one element to get a column.
+  const flagged = render(ui({ snapshot: snapshot([card('b', 'done', { bot: 'Lead', interrupted: true })]) }))
+  assert.match(flagged, /<span class="flags"><span class="flag">[^<]+<\/span><span class="flag"[^>]*>bot<\/span><\/span>/)
+  assert.ok(!done.includes('class="flags"'), 'no empty flags element')
   assert.ok(article('local|r').includes('Kerja'), 'active cards keep their last message')
   const tree = render(ui({ snapshot: snapshot([card('d', 'done')]), prefs: { ...DEFAULT_PREFS, mode: 'tree', treeToggled: ['project:api'] } }))
   assert.ok(tree.includes('data-key="local|d"'), 'the finished group is open')
@@ -565,8 +576,10 @@ test('the board ends with a quiet star link: it opens the page, or stars with th
   assert.ok(busy.includes('Memberi bintang…') && !busy.includes('data-action="star-repo"'), 'no second press while it runs')
   const failed = withCli({ cli: true, done: false }, { starFailed: true })
   assert.ok(failed.includes('Tidak bisa memberi bintang dari sini.') && failed.includes('data-action="open-repo"') && !failed.includes('data-action="star-repo"'))
-  const done = withCli({ cli: true, done: true })
-  assert.ok(done.includes('Sudah diberi bintang di GitHub. Terima kasih.') && !done.includes('data-action='.concat('"star-repo"')) && !done.includes('data-action="open-repo"'))
+  const done = withCli({ cli: true, done: true }, { starThanks: true })
+  assert.ok(done.includes('Sudah diberi bintang di GitHub. Terima kasih.') && !done.includes('data-action='.concat('"star-repo"')) && !done.includes('data-action="open-repo"'), 'thanked in the visit the star was given')
+  const later = withCli({ cli: true, done: true })
+  assert.ok(!later.includes('class="foot"'), 'starred before this visit: no footer at all')
 })
 
 test('stored preferences: anything missing, of another type or oversized becomes the default', () => {

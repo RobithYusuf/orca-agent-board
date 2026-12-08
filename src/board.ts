@@ -156,6 +156,10 @@ export const INTERVALS = {
 }
 /** Terminals asked about agentWait at once. */
 const PROBE_CONCURRENCY = 4
+/** `screenSeen` while this Mac's window shows none of this Mac's workspaces. */
+const AWAY = '\u0000away'
+/** How long a card opened from the board stays marked while the window has not shown it yet. */
+const PIN_GRACE_MS = 12000
 
 export function normalizeConfig(value: unknown): BoardConfig {
   const v = (value && typeof value === 'object' ? value : {}) as Partial<BoardConfig>
@@ -193,10 +197,12 @@ export function createBoard(deps: BoardDeps) {
   let lastPosted = ''
   // Where you are: the sessions on screen in this Mac's Orca window, and the card of this Mac last
   // opened from the board (`pinned`) until the window shows it. A paired server's session is never
-  // pinned: Orca decides which window shows it and does not say.
+  // marked: Orca decides which window shows it, and a server reports its own window's tabs, not the
+  // ones this window is on.
   let screenKeys: string[] = []
   let screenSeen: string | undefined
   let pinned: string | null = null
+  let pinnedAt = 0
   let focusAt = 0
   let focusInflight: Promise<void> | null = null
   let timer: ReturnType<typeof setInterval> | null = null
@@ -440,18 +446,26 @@ export function createBoard(deps: BoardDeps) {
     focusInflight = (async () => {
       const local = hosts.get('local')?.read
       if (!local) return
-      // No local workspace open in the window (a paired server's may be): you are not on this Mac.
-      let handles: string[] = []
-      if (local.activeWorktree) {
-        const answer = await listWorkspaceTerminals(run, local.activeWorktree).catch(() => null)
-        // No answer says nothing about where you are; keep the mark.
-        if (!answer?.ok) return
-        handles = visibleTerminalsOf(answer.result)
+      if (!local.activeWorktree) {
+        // This window shows no workspace of this Mac: a paired server's, or none. No card of this
+        // Mac is where you are then. A card just opened from the board keeps its mark for the
+        // moment the window needs to come back to it.
+        const settled = pinned === null || now() - pinnedAt >= PIN_GRACE_MS
+        if (screenSeen === AWAY && (pinned === null || !settled)) return
+        screenSeen = AWAY
+        screenKeys = []
+        if (settled) pinned = null
+        publish()
+        return
       }
+      const answer = await listWorkspaceTerminals(run, local.activeWorktree).catch(() => null)
+      // No answer says nothing about where you are; keep the mark.
+      if (!answer?.ok) return
+      const handles = visibleTerminalsOf(answer.result)
       const seen = handles.join(' ')
       if (seen === screenSeen) return
       screenSeen = seen
-      // The open tab is no terminal, or nothing here is open: keep the mark.
+      // The open tab is no terminal (a browser, a file, this board): keep the mark.
       if (handles.length === 0) return
       const terminals = hosts.get('local')?.read?.terminals ?? {}
       screenKeys = handles.flatMap((handle) => Object.keys(terminals).filter((key) => terminals[key] === handle))
@@ -827,6 +841,7 @@ export function createBoard(deps: BoardDeps) {
 
   function opened(cardKey: string): { ok: true } {
     pinned = cardKey
+    pinnedAt = now()
     publish()
     return { ok: true }
   }

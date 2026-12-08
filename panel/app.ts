@@ -105,31 +105,29 @@ let refitting = false
 
 /**
  * Done fills the screen: as many finished cards per page as fit between where the column starts
- * and the bottom of the panel (a full screen when it starts below the fold). True when it changed.
+ * and the bottom of the panel (a full screen when it starts below the fold), in every column Done
+ * is laid out in. True when it changed.
  */
 function fitDone(): boolean {
   const body = root.querySelector<HTMLElement>('.col-done .column-body')
-  // A card with its git preview open is far taller than the rest: measure another.
-  const card = body?.querySelector<HTMLElement>('.card:not(.has-git)')
+  // A card with its git preview or its details open is far taller than the rest: measure another.
+  const card = body?.querySelector<HTMLElement>('.card:not(.has-git):not(:has(.expand[aria-expanded="true"]))') ?? body?.querySelector<HTMLElement>('.card:not(.has-git)')
   if (!body || !card) return false
   // A hidden or collapsed panel has (almost) no height: measuring then would shrink Done to its
   // minimum until the next resize, so keep the old size and measure once it shows again.
   if (document.visibilityState !== 'visible' || window.innerHeight < 240 || body.clientWidth === 0) return false
-  const step = card.getBoundingClientRect().height + 6
+  const style = getComputedStyle(body)
+  const step = card.getBoundingClientRect().height + (parseFloat(style.rowGap) || 0)
+  // Very wide, Done is a list in two or three columns: the styles say how many fit.
+  const columns = Math.max(1, Math.min(3, parseInt(style.getPropertyValue('--done-columns'), 10) || 1))
   const pager = 40
-  const own = getComputedStyle(body).overflowY !== 'visible'
-  let room: number
-  if (own) {
-    // Wide: each column scrolls on its own, at most the height of the screen.
-    room = Math.min(window.innerHeight - 120, parseFloat(getComputedStyle(body).maxHeight) || Infinity)
-  } else {
-    const top = body.getBoundingClientRect().top + window.scrollY
-    room = window.innerHeight - top - 16
-    if (room < step * 5) room = window.innerHeight - 80
-  }
-  const size = Math.max(5, Math.min(40, Math.floor((room - pager) / step)))
+  const top = body.getBoundingClientRect().top + window.scrollY
+  let room = window.innerHeight - top - 16
+  if (room < step * 5) room = window.innerHeight - 80
+  const size = Math.max(5, Math.min(40, Math.floor((room - pager) / step))) * columns
   const old = state.donePageSize ?? DONE_PAGE
-  if (size === old) return false
+  if (size === old && columns === (state.doneColumns ?? 1)) return false
+  state.doneColumns = columns
   // Stay on the page that holds the first card shown so far.
   state.donePage = Math.floor(((state.donePage ?? 0) * old) / size)
   state.donePageSize = size
@@ -521,6 +519,7 @@ async function onAction(el: HTMLElement): Promise<void> {
         .then((answer) => answer.ok, () => false)
         .then((ok) => {
           state.starring = false
+          state.starThanks = ok
           if (!ok) {
             state.starFailed = true
             // Still within the press where Orca allows it; if not, the link left in the footer opens it.
