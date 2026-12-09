@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { newGitUi, reflow } from './git-view'
+import { newGitUi, reflow, treeRows } from './git-view'
 import type { Card, Snapshot } from '../src/protocol'
 import { DEFAULT_SYNC } from '../src/protocol'
 import { agoText, durationText, texts } from '../src/i18n'
@@ -619,7 +619,7 @@ test('stored preferences: anything missing, of another type or oversized becomes
   assert.deepEqual(normalizePrefs(null), DEFAULT_PREFS)
   assert.deepEqual(normalizePrefs({ mode: 'x', arrange: 3, unit: [], hostsOff: 'local', project: {}, showCleared: 'yes', collapsed: { a: 1 }, treeToggled: 7, ramMode: 'all', diffWrap: 0 }), DEFAULT_PREFS)
   const kept = normalizePrefs({ mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro', 4, null], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, diffWrap: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], extra: 'dropped' })
-  assert.deepEqual(kept, { mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro'], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, diffWrap: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'] })
+  assert.deepEqual(kept, { mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro'], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, diffWrap: false, gitTree: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'] })
   const many = normalizePrefs({ collapsed: Array.from({ length: 5000 }, (_, i) => `k${i}`), hiddenProjects: ['x'.repeat(5000), 'ok'] })
   assert.equal(many.collapsed.length, 500)
   assert.deepEqual(many.hiddenProjects, ['ok'])
@@ -789,4 +789,29 @@ test('commit badges: a branch and its pushed twin side by side, two at most, the
       '<span class="gx-refs"><span class="gx-badge head" data-gx-tip="main">main</span><span class="gx-badge remote" data-gx-tip="origin/main">origin/main</span><span class="gx-more" data-gx-tip="origin/feat, v1.0">+2</span></span>'
     )
   )
+})
+
+test('files as a tree: one row for a folder of one folder, folders before files by name, folders fold', () => {
+  const files = [{ path: 'src/search/b.ts' }, { path: 'README.md' }, { path: 'public/build/assets/app.css' }, { path: 'src/search/a.ts' }, { path: 'src/z.ts' }]
+  const rows = (folded: Set<string> = new Set()) => treeRows(files, 'changes', folded, (f, depth) => `[${f.path}@${depth}]`)
+  const html = rows()
+  const order = [...html.matchAll(/data-gx-tip="([^"]+)">|\[([^\]]+)\]/g)].map((m) => m[1] ?? m[2])
+  assert.deepEqual(order, ['public/build/assets', 'public/build/assets/app.css@1', 'src', 'src/search', 'src/search/a.ts@2', 'src/search/b.ts@2', 'src/z.ts@1', 'README.md@0'])
+  assert.ok(html.includes('<span class="gx-file-name">public/build/assets</span></span><span class="gx-dir-count">1</span>'))
+  assert.ok(html.includes('data-fold="dir:changes:src" aria-expanded="true"') && html.includes('<span class="gx-dir-count">3</span>'))
+  const folded = rows(new Set(['dir:changes:src']))
+  assert.ok(folded.includes('data-fold="dir:changes:src" aria-expanded="false"') && !folded.includes('src/search/a.ts'))
+
+  // In the preview: the toggle on the first header, and file rows without their folder beside them.
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const git = { [a.workspaceKey]: { branch: 'main', head: null, upstream: null, ahead: 0, behind: 0, files: 1 } }
+  const open = newGitUi('local|a', a.workspaceKey, 30)
+  open.status = 'ready'
+  open.detail = { summary: git[a.workspaceKey], changes: [{ area: 'unstaged', status: 'M', path: 'src/a.ts', added: 1, removed: 0 }], changesTruncated: false, commits: [], hasMore: false }
+  const list = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(list.includes('data-action="git-toggle-tree"') && list.includes('aria-pressed="false"') && list.includes('<span class="gx-file-dir">src</span>'))
+  const tree = render({ ...base, snapshot: { ...snap, git }, git: open, prefs: { ...DEFAULT_PREFS, gitTree: true } })
+  assert.ok(tree.includes('aria-pressed="true"') && tree.includes('gx-file-row tree" style="--depth:1"') && !tree.includes('gx-file-dir'))
 })

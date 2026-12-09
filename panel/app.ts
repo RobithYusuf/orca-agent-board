@@ -408,6 +408,11 @@ async function onAction(el: HTMLElement): Promise<void> {
       void loadGit(ui)
       return
     }
+    case 'git-toggle-tree':
+      state.prefs = { ...state.prefs, gitTree: state.prefs.gitTree !== true }
+      savePrefs()
+      paint()
+      return
     case 'git-wrap':
       state.prefs = { ...state.prefs, diffWrap: state.prefs.diffWrap === false }
       savePrefs()

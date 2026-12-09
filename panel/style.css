@@ -630,6 +630,12 @@ select, input[type="text"] {
   border: 0; border-radius: 0; background: none; text-align: left; cursor: pointer;
 }
 .gx-row:hover { background: var(--cm-hover); }
+/* Files in their folders: one 12px step a level. */
+.gx-row.tree { padding-left: calc(12px + var(--depth, 0) * 12px); }
+.gx-commit-files-inner > .gx-row.tree { padding-left: calc(var(--indent) + var(--depth, 0) * 12px); }
+.gx-dir-row .gx-chevron { flex: none; }
+.gx-dir-row .gx-file-name { color: var(--cm-dim); }
+.gx-dir-count { flex: none; margin-left: auto; font-size: 11px; color: var(--cm-dim); font-variant-numeric: tabular-nums; }
 .gx-chevron { width: 12px; height: 12px; color: var(--cm-dim); transition: transform 0.12s; }
 .gx-chevron.folded { transform: rotate(-90deg); }
 

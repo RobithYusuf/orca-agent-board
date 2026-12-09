@@ -21,6 +21,8 @@ export interface GitUi {
   expanded: Set<string>
   details: Map<string, CommitDetailState>
   fullMessages: Set<string>
+  /** Files in their folders rather than a flat list (the panel's stored preference). */
+  tree?: boolean
   folded: Set<string>
   /** The file last opened, marked in its list. */
   opened: string | null
@@ -75,6 +77,8 @@ const EN = {
   toPull: (count: number) => `${count} to pull`,
   detached: 'Detached HEAD',
   showMore: 'Show more',
+  viewAsTree: 'View as tree',
+  viewAsList: 'View as list',
   unpushed: 'Not pushed yet',
   showLess: 'Show less',
   refresh: 'Refresh',
@@ -140,6 +144,8 @@ const ID: GitText = {
   toPull: (count) => `${count} belum di-pull`,
   detached: 'HEAD terlepas (detached)',
   showMore: 'Selengkapnya',
+  viewAsTree: 'Tampilkan sebagai pohon',
+  viewAsList: 'Tampilkan sebagai daftar',
   unpushed: 'Belum di-push',
   showLess: 'Ringkas',
   refresh: 'Muat ulang',
@@ -218,6 +224,8 @@ const SHAPES = {
   'arrow-up': "<path d='m5 12 7-7 7 7'/><path d='M12 19V5'/>",
   'arrow-down': "<path d='M12 5v14'/><path d='m19 12-7 7-7-7'/>",
   'x': "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>",
+  'list-tree': "<path d='M21 12h-8'/><path d='M21 6H8'/><path d='M21 18h-8'/><path d='M3 6v4c0 1.1.9 2 2 2h3'/><path d='M3 10v6c0 1.1.9 2 2 2h3'/>",
+  'list': "<path d='M3 12h.01'/><path d='M3 18h.01'/><path d='M3 6h.01'/><path d='M8 12h13'/><path d='M8 18h13'/><path d='M8 6h13'/>",
   'folder': "<path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/>",
   'plus': "<path d='M5 12h14'/><path d='M12 5v14'/>",
   'minus': "<path d='M5 12h14'/>",
@@ -385,7 +393,7 @@ function sectionHeader(key: string, label: string, count: number | string | null
 }
 
 /** A small button beside a row or a section, as Source Control's + and −. */
-function actButton(action: string, name: 'plus' | 'minus', label: string, data: string, disabled: boolean): string {
+function actButton(action: string, name: 'plus' | 'minus' | 'list' | 'list-tree', label: string, data: string, disabled: boolean): string {
   return (
     `<button type="button" class="gx-act" data-action="${action}"${data ? ` ${data}` : ''} data-gx-tip="${esc(label)}" aria-label="${esc(label)}"${disabled ? ' disabled' : ''}>` +
     `${gxIcon(name)}</button>`
@@ -413,13 +421,16 @@ function fileStatus(file: GitFileChange | GitWorkingChange, text: GitText): { le
 }
 
 /** One file, as Source Control draws it: icon, name, folder dimmed, +N -N, status letter. */
-function fileRow(file: GitFileChange | GitWorkingChange, text: GitText, open: boolean, data: string): string {
-  const { name, dir } = splitPath(file.path)
+function fileRow(file: GitFileChange | GitWorkingChange, text: GitText, open: boolean, data: string, depth?: number): string {
+  const { name, dir: folder } = splitPath(file.path)
+  // In a tree the folder rows say where it is; its name stands alone, indented one step a level.
+  const dir = depth === undefined ? folder : ''
+  const tree = depth === undefined ? '' : ` tree" style="--depth:${depth}`
   const from = file.oldPath ? (file.status === 'C' ? text.copiedFrom(file.oldPath) : text.renamedFrom(file.oldPath)) : ''
   const status = fileStatus(file, text)
   const title = [file.path, from, status.label].filter(Boolean).join('\n')
   return (
-    `<button type="button" class="gx-row gx-file-row${open ? ' open' : ''}" ${data} data-gx-tip="${esc(title)}">` +
+    `<button type="button" class="gx-row gx-file-row${open ? ' open' : ''}${tree}" ${data} data-gx-tip="${esc(title)}">` +
     gxIcon(fileIconName(file.path), `gx-icon gx-file-icon ${status.className}`) +
     `<span class="gx-file-label"><span class="gx-file-name">${esc(name)}</span>${dir ? `<span class="gx-file-dir">${esc(dir)}</span>` : ''}</span>` +
     counts(file, text) +
@@ -436,9 +447,9 @@ function group(key: string, inner: string): string {
 }
 
 /** A changed file with its + (stage) or − (unstage), shown on hover; a conflict is left to the editor. */
-function changeRow(file: GitWorkingChange, text: GitText, open: boolean, busy: boolean): string {
+function changeRow(file: GitWorkingChange, text: GitText, open: boolean, busy: boolean, depth?: number): string {
   const old = file.oldPath ? ` data-old="${esc(file.oldPath)}"` : ''
-  const row = fileRow(file, text, open, `data-action="git-open-change" data-area="${esc(file.area)}" data-path="${esc(file.path)}"${old}`)
+  const row = fileRow(file, text, open, `data-action="git-open-change" data-area="${esc(file.area)}" data-path="${esc(file.path)}"${old}`, depth)
   const data = `data-path="${esc(file.path)}"${old}`
   const act =
     file.area === 'staged'
@@ -449,16 +460,79 @@ function changeRow(file: GitWorkingChange, text: GitText, open: boolean, busy: b
   return `<div class="gx-file-line${open ? ' open' : ''}">${row}${act ? `<span class="gx-row-acts">${act}</span>` : ''}</div>`
 }
 
+interface Folder<T> {
+  name: string
+  path: string
+  dirs: Map<string, Folder<T>>
+  files: T[]
+  /** Files under it, at any depth. */
+  count: number
+}
+
+function folderTree<T extends { path: string }>(files: readonly T[]): Folder<T> {
+  const root: Folder<T> = { name: '', path: '', dirs: new Map(), files: [], count: 0 }
+  for (const file of files) {
+    const parts = file.path.split('/')
+    parts.pop()
+    let node = root
+    node.count++
+    for (const part of parts) {
+      let next = node.dirs.get(part)
+      if (!next) {
+        next = { name: part, path: node.path ? `${node.path}/${part}` : part, dirs: new Map(), files: [], count: 0 }
+        node.dirs.set(part, next)
+      }
+      next.count++
+      node = next
+    }
+    node.files.push(file)
+  }
+  return root
+}
+
+/**
+ * Files in their folders, as Commits Mini draws them: a folder holding only one folder shows as one
+ * row (`src/panel`); folders first, then files, by name. A folder folds (`dir:<scope>:<path>`).
+ */
+export function treeRows<T extends { path: string }>(files: readonly T[], scope: string, folded: ReadonlySet<string>, fileHtml: (file: T, depth: number) => string): string {
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+  const walk = (folder: Folder<T>, depth: number): string => {
+    let html = ''
+    for (const start of [...folder.dirs.values()].sort((a, b) => byName(a.name, b.name))) {
+      let dir = start
+      let name = dir.name
+      while (dir.files.length === 0 && dir.dirs.size === 1) {
+        dir = [...dir.dirs.values()][0]!
+        name += `/${dir.name}`
+      }
+      const key = `dir:${scope}:${dir.path}`
+      const open = !folded.has(key)
+      html +=
+        `<button type="button" class="gx-row gx-dir-row tree" style="--depth:${depth}" data-action="git-fold" data-fold="${esc(key)}" aria-expanded="${open}" data-gx-tip="${esc(dir.path)}">` +
+        gxIcon('chevron-down', open ? 'gx-icon gx-chevron' : 'gx-icon gx-chevron folded') +
+        gxIcon('folder', 'gx-icon gx-file-icon gx-muted') +
+        `<span class="gx-file-label"><span class="gx-file-name">${esc(name)}</span></span><span class="gx-dir-count">${dir.count}</span></button>` +
+        (open ? walk(dir, depth + 1) : '')
+    }
+    const sorted = [...folder.files].sort((a, b) => byName(a.path.split('/').pop() ?? '', b.path.split('/').pop() ?? ''))
+    return html + sorted.map((file) => fileHtml(file, depth)).join('')
+  }
+  return walk(folderTree(files), 0)
+}
+
 function renderChanges(ui: GitUi, detail: GitDetail, text: GitText): string {
   const staged = detail.changes.filter((file) => file.area === 'staged')
   const rest = detail.changes.filter((file) => file.area !== 'staged')
   const busy = ui.staging
   const part = (key: 'staged' | 'changes', label: string, files: GitWorkingChange[]) => {
     const folded = ui.folded.has(key)
-    const rows = folded ? '' : files.map((file) => changeRow(file, text, ui.opened === changeKey(file.area, file.path), busy)).join('')
+    const row = (file: GitWorkingChange, depth?: number) => changeRow(file, text, ui.opened === changeKey(file.area, file.path), busy, depth)
+    const rows = folded ? '' : ui.tree ? treeRows(files, key, ui.folded, row) : files.map((file) => row(file)).join('')
     let actions = ''
     if (key === 'staged') actions = actButton('git-unstage-all', 'minus', text.unstageAll, '', busy)
     else if (files.some((file) => !file.conflict)) actions = actButton('git-stage-all', 'plus', text.stageAll, '', busy)
+    // List or tree, for the changes and the files of commits: on the first header.
+    if (key === 'staged' || !staged.length) actions = actButton('git-toggle-tree', ui.tree ? 'list' : 'list-tree', ui.tree ? text.viewAsList : text.viewAsTree, `aria-pressed="${ui.tree === true}"`, false) + actions
     return group(key, sectionHeader(key, label, files.length, folded, ' group-head', actions) + rows)
   }
   let html = staged.length ? part('staged', text.staged, staged) : ''
@@ -524,13 +598,9 @@ function commitBody(ui: GitUi, detail: GitCommitDetail, text: GitText): string {
   if (detail.files.length === 0) return message + `<div class="gx-note">${esc(text.noFiles)}</div>`
   const key = `files:${detail.sha}`
   const folded = ui.folded.has(key)
-  const files = folded
-    ? ''
-    : detail.files
-        .map((file) =>
-          fileRow(file, text, ui.opened === commitFileKey(detail.sha, file.path), `data-action="git-open-file" data-sha="${esc(detail.sha)}" data-path="${esc(file.path)}"`)
-        )
-        .join('')
+  const row = (file: GitFileChange, depth?: number) =>
+    fileRow(file, text, ui.opened === commitFileKey(detail.sha, file.path), `data-action="git-open-file" data-sha="${esc(detail.sha)}" data-path="${esc(file.path)}"`, depth)
+  const files = folded ? '' : ui.tree ? treeRows(detail.files, `c:${detail.sha}`, ui.folded, row) : detail.files.map((file) => row(file)).join('')
   const truncated = detail.filesTruncated && !folded ? `<div class="gx-note">${esc(text.filesTruncated)}</div>` : ''
   return message + sectionHeader(key, text.changes, detail.files.length, folded, ' in-commit') + files + truncated
 }
@@ -744,7 +814,8 @@ function renderDiff(ui: GitUi, text: GitText, wrap: boolean): string {
 }
 
 /** The whole preview under a card. */
-export function renderGitPanel(ui: GitUi, lang: 'en' | 'id', now: number, wrap = true): string {
+export function renderGitPanel(ui: GitUi, lang: 'en' | 'id', now: number, wrap = true, tree = false): string {
+  ui = { ...ui, tree }
   const text = gitText(lang)
   const locale = lang
   if (ui.diff) return `<div class="git-panel gx" data-git-panel="${esc(ui.card)}">${renderDiff(ui, text, wrap)}</div>`

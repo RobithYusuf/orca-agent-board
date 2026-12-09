@@ -24,6 +24,8 @@ export interface Prefs {
   hideBots: boolean
   /** Long diff lines wrap to the card's width (on), or stay one line and scroll sideways. */
   diffWrap: boolean
+  /** The git preview's files in their folders. */
+  gitTree: boolean
   /** The RAM figure in Devices: Orca's (memory pressure on a Mac), or RAM in use as Activity Monitor counts it. */
   ramMode: RamMode
   /** Devices stays open, also after the panel is shown again (another sidebar tab and back). */
@@ -53,6 +55,7 @@ export function normalizePrefs(stored: unknown): Prefs {
     hiddenProjects: prefStrings(s.hiddenProjects),
     hideBots: s.hideBots === true,
     diffWrap: s.diffWrap !== false,
+    gitTree: s.gitTree === true,
     ramMode: s.ramMode === 'used' ? 'used' : 'pressure',
     pinDevices: s.pinDevices === true,
     collapsed: prefStrings(s.collapsed),
@@ -73,6 +76,7 @@ export const DEFAULT_PREFS: Prefs = {
   hiddenProjects: [],
   hideBots: false,
   diffWrap: true,
+  gitTree: false,
   ramMode: 'pressure',
   pinDevices: false,
   collapsed: [],
@@ -390,7 +394,7 @@ function gitChip(card: Card, state: UiState): string {
 /** Under the card: Commits Mini's view of its workspace (changes, commits, diffs). */
 function gitPanel(card: Card, state: UiState): string {
   if (!state.git || state.git.card !== card.key || !gitOf(card, state.snapshot)) return ''
-  return renderGitPanel(state.git, state.snapshot?.config.language ?? 'en', state.now, state.prefs.diffWrap !== false)
+  return renderGitPanel(state.git, state.snapshot?.config.language ?? 'en', state.now, state.prefs.diffWrap !== false, state.prefs.gitTree === true)
 }
 
 /** A small RAM chip on a session card; a click opens its note. */
