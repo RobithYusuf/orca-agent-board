@@ -57,6 +57,33 @@ function fitMessages(): void {
 // A narrower panel wraps a message onto more lines.
 new ResizeObserver(() => fitMessages()).observe(root)
 
+/** Boxes with a scroll of their own that a redraw would send back to the top. */
+const KEPT_SCROLLS = '.gx-branches, .detail-text, .tidy-list, .log, .dd-list'
+
+/** Each such box by its kind, its card and its place among its kind there: the same after a redraw. */
+function scrollPositions(): Map<string, number> {
+  const seen = new Map<string, number>()
+  const out = new Map<string, number>()
+  root.querySelectorAll<HTMLElement>(KEPT_SCROLLS).forEach((el) => {
+    const base = `${el.className}|${el.closest<HTMLElement>('[data-key]')?.dataset.key ?? ''}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    out.set(`${base}|${n}`, el.scrollTop)
+  })
+  return out
+}
+
+function restoreScrolls(before: Map<string, number>): void {
+  const seen = new Map<string, number>()
+  root.querySelectorAll<HTMLElement>(KEPT_SCROLLS).forEach((el) => {
+    const base = `${el.className}|${el.closest<HTMLElement>('[data-key]')?.dataset.key ?? ''}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    const top = before.get(`${base}|${n}`)
+    if (top) el.scrollTop = top
+  })
+}
+
 function paint(): void {
   if (isEditing()) {
     pendingRender = true
@@ -85,7 +112,9 @@ function paint(): void {
   if (gitList) gitListTop = gitList.scrollTop
   const gitDiff = root.querySelector<HTMLElement>('.gx-diff-scroll')
   if (gitDiff) gitDiffScroll = { key: state.git?.opened ?? '', top: gitDiff.scrollTop, left: gitDiff.scrollLeft }
+  const kept = scrollPositions()
   root.innerHTML = render(state)
+  restoreScrolls(kept)
   fitMessages()
   root.querySelectorAll<HTMLElement>('[data-column] .column-body').forEach((el) => {
     const key = el.parentElement?.dataset.column
