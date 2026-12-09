@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { agentActivity, agentColumn, aggregateColumn, localLabelFromCpu, prettyHostName, probeTargets, readHost, STALE_AFTER_MS, waitOf } from './model'
+import { agentActivity, agentColumn, aggregateColumn, hasAddresslessAgents, parseAsleep, localLabelFromCpu, prettyHostName, probeTargets, readHost, STALE_AFTER_MS, waitOf } from './model'
 import { agent, MIN, NOW, ps, worktree } from './testing/fixtures'
 
 test('each agent lands in the column its real status says', () => {
@@ -153,4 +153,30 @@ test('activity: the question or permission a waiting agent asks; what a working 
   assert.deepEqual(agentActivity(tool, 'running'), { activity: 'Bash: npm test', activityKind: 'tool' })
   assert.deepEqual(agentActivity(tool, 'stale'), { activity: '', activityKind: '' }, 'an old tool says nothing about now')
   assert.deepEqual(agentActivity(agent({ pane: 'd', state: 'done' }), 'done'), { activity: '', activityKind: '' })
+})
+
+test('a session Orca put to sleep: found by its kept tab, openable, marked asleep', () => {
+  // Asleep: no address in worktree ps; terminal list still has its tab, not connected.
+  const slept = { ...agent({ pane: 'tab1:leaf1', state: 'done', address: null }), hasLivePty: undefined }
+  const closed = agent({ pane: 'tab2:leaf2', state: 'done', address: null })
+  const result = ps([worktree({ id: 'w1', agents: [slept, closed] })])
+  assert.equal(hasAddresslessAgents(result), true)
+  assert.equal(hasAddresslessAgents(ps([worktree({ id: 'w2', agents: [agent({ pane: 'p', state: 'done' })] })])), false)
+  const asleep = parseAsleep({
+    terminals: [
+      { handle: 'term_slept', tabId: 'tab1', leafId: 'leaf1', connected: false, orphaned: false, exitCause: { kind: 'operator_close' } },
+      { handle: 'term_live', tabId: 'tab3', leafId: 'leaf3', connected: true, orphaned: false },
+      { handle: 'term_orphan', tabId: 'tab4', leafId: 'leaf4', connected: false, orphaned: true }
+    ]
+  })
+  assert.deepEqual(asleep, { 'tab1:leaf1': 'term_slept' })
+  const read = readHost('local', result, NOW, {}, asleep)
+  const card = read.cards.find((c) => c.key === 'local|tab1:leaf1')!
+  assert.equal(card.sleeping, true)
+  assert.equal(card.canOpen, true)
+  assert.equal(card.terminal, 'term_slept')
+  assert.equal(read.terminals['local|tab1:leaf1'], 'term_slept')
+  const ended = read.cards.find((c) => c.key === 'local|tab2:leaf2')!
+  assert.equal(ended.sleeping, undefined)
+  assert.equal(ended.canOpen, false)
 })

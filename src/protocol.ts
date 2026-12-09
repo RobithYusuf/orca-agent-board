@@ -96,6 +96,8 @@ export interface Card {
   canOpen: boolean
   /** Its terminal handle (`term_…`), for `orca terminal read/send`; none for a chat. */
   terminal?: string
+  /** Put to sleep in Orca: the tab is kept, its agent stopped; opening it resumes the agent. */
+  sleeping?: true
   /** Orca's session id of this agent. */
   sessionId?: string
   /** An Orca chat (no terminal): the board can't open it, Orca's sidebar can. */

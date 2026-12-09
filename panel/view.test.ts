@@ -846,3 +846,16 @@ test("a file's history: a clock on tracked files, a bar naming the file with a w
   assert.ok(lines(all) > 0)
   assert.equal(lines(one), 0)
 })
+
+test('an asleep session: a moon chip, a wake tip, and the copy says it sleeps', () => {
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const asleep = { ...a, sleeping: true as const, canOpen: true, terminal: 'term_x', memory: 0 }
+  const html = render({ ...base, snapshot: { ...snap, cards: snap.cards.map((c) => (c.key === a.key ? asleep : c)) } })
+  assert.ok(html.includes('class="sleep-chip" role="img" aria-label="Tidur"'))
+  assert.ok(html.includes('is-asleep'))
+  assert.ok(html.includes('Tidur: buka di Orca untuk membangunkannya'))
+  assert.ok(chatRef(asleep, undefined).includes('term_x (asleep: it wakes when opened in Orca)'))
+  assert.ok(!render(base).includes('class="sleep-chip"'))
+})

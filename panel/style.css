@@ -295,8 +295,9 @@ select, input[type="text"] {
 .copy-ref .icon { width: 13px; height: 13px; }
 /* A finished card is too short for a second icon there: the button takes the time's place while shown. */
 .card.is-compact .copy-ref { top: 5px; right: 28px; }
-.card.is-compact:hover .card-top .ago, .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .card-top .ago,
-.col-done .card.is-compact:hover .ago, .col-done .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .ago { visibility: hidden; }
+/* The copy button takes the corner of a compact card: its time, or its "Opening…"/"opened" note, steps aside. */
+.card.is-compact:hover .card-top :is(.ago, .open-note), .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .card-top :is(.ago, .open-note),
+.col-done .card.is-compact:hover :is(.ago, .open-note), .col-done .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) :is(.ago, .open-note) { visibility: hidden; }
 
 .details { padding: 0 9px 9px; display: grid; gap: 8px; border-top: 1px solid var(--orca-border); padding-top: 8px; margin: 0 0 0; }
 .detail-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--orca-muted-foreground); margin-bottom: 2px; }
@@ -470,6 +471,10 @@ select, input[type="text"] {
 .dev-state { min-width: 64px; text-align: right; }
 
 /* ---- RAM chip on a card, and the note it opens ---- */
+/* In the chevron's column, level with the card's last line. */
+.sleep-chip { position: absolute; right: 9px; bottom: 10px; display: grid; place-items: center; color: var(--orca-muted-foreground); }
+.sleep-chip .icon { width: 12px; height: 12px; }
+.card.is-asleep .card-title, .card.is-asleep .card-line { opacity: .75; }
 .ram-chip {
   display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; margin-right: -2px; padding: 0 4px; height: 16px;
   font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--orca-muted-foreground);

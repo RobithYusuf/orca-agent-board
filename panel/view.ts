@@ -228,6 +228,7 @@ const ICON = {
   diff: '<path d="M12 3v14"/><path d="M5 10h14"/><path d="M5 21h14"/>',
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
   laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
@@ -398,6 +399,11 @@ function gitPanel(card: Card, state: UiState): string {
 }
 
 /** A small RAM chip on a session card; a click opens its note. */
+/** A session Orca put to sleep: a moon in the card's right edge, under its chevron. */
+function sleepChip(card: Card): string {
+  return card.sleeping ? `<span class="sleep-chip" role="img" aria-label="${esc(T.asleep)}" data-gx-tip="${esc(T.asleepTip)}">${icon('moon')}</span>` : ''
+}
+
 function ramChip(card: Card, state: UiState): string {
   if (!(card.memory > 0)) return ''
   return `<span class="ram-chip${state.tip === card.key ? ' is-open' : ''}" data-tip="${esc(card.key)}">${icon('memory')}${bytesShort(card.memory)}</span>`
@@ -786,14 +792,15 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
     : `${cardHead(place, card.title, corner)}
     ${cardLine(card)}
     <span class="card-meta">${showStatus ? statusPill(card.column) : ''}<span class="meta-text">${cardMeta(card)}</span>${flags}${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
-  const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', state.git?.card === card.key ? 'has-git' : '']
+  const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', card.sleeping ? 'is-asleep' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', state.git?.card === card.key ? 'has-git' : '']
   const ref = chatRef(card, host)
   const copied = state.copied === ref
   return `<article class="${classes.filter(Boolean).join(' ')}" data-key="${esc(card.key)}">
-  <button type="button" class="card-main" data-action="open" data-card="${esc(card.key)}" ${card.canOpen ? '' : 'aria-disabled="true"'} ${opening ? 'aria-busy="true"' : ''} ${isHere ? 'aria-current="true"' : ''} data-gx-tip="${isHere ? T.youAreHere : card.canOpen ? T.openInOrca : card.bot ? T.botTip : card.chat ? T.chatTip : T.noTerminal}">
+  <button type="button" class="card-main" data-action="open" data-card="${esc(card.key)}" ${card.canOpen ? '' : 'aria-disabled="true"'} ${opening ? 'aria-busy="true"' : ''} ${isHere ? 'aria-current="true"' : ''} data-gx-tip="${isHere ? T.youAreHere : card.sleeping ? T.wakeInOrca : card.canOpen ? T.openInOrca : card.bot ? T.botTip : card.chat ? T.chatTip : T.noTerminal}">
     ${body}
   </button>
   <button type="button" class="expand" data-action="expand" data-card="${esc(card.key)}" aria-expanded="${open}" aria-label="${open ? T.hideDetails : T.showDetails}" data-gx-tip="${open ? T.hideDetails : T.showDetails}">${icon(open ? 'chevronDown' : 'chevronRight')}</button>
+  ${sleepChip(card)}
   <button type="button" class="copy-ref${copied ? ' is-copied' : ''}" data-action="copy-text" data-text="${esc(ref)}" data-label="${esc(card.title)}" aria-label="${esc(T.copyForChat)}" data-gx-tip="${esc(copied ? T.copied : T.copyForChat)}">${icon(copied ? 'check' : 'copy')}</button>
   ${state.tip === card.key ? ramTip(card, host) : ''}
   ${gitPanel(card, state)}
@@ -818,7 +825,7 @@ export function chatRef(card: Card, host: HostInfo | undefined): string {
   return [
     `Orca agent session: ${card.title} (${card.agent}, ${STATUS_EN[card.column]})`,
     `Where: ${place}${branch}${device}`,
-    card.terminal ? `Terminal: ${card.terminal}${id}` : `No terminal (an Orca chat)${id}`,
+    card.terminal ? `Terminal: ${card.terminal}${card.sleeping ? ' (asleep: it wakes when opened in Orca)' : ''}${id}` : `No terminal (an Orca chat)${id}`,
     card.terminal ? `Reach it: orca terminal read|send --terminal ${card.terminal}${env}` : ''
   ]
     .filter(Boolean)

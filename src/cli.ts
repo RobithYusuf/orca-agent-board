@@ -242,6 +242,10 @@ export const listRuns = (run: CliRunner, environment: string | null) =>
 export const listWorkers = (run: CliRunner, terminalState: 'active' | 'retained', environment: string | null) =>
   run(['orchestration', 'worker-list', '--terminal-state', terminalState, '--limit', '100', '--full', ...envArgs(environment)], READ_TIMEOUT_MS)
 
+/** Every terminal of a host, asleep ones included: Orca keeps a slept agent's tab with its pty stopped. */
+export const listTerminals = (run: CliRunner, environment: string | null) =>
+  run(['terminal', 'list', '--limit', '500', ...envArgs(environment)], READ_TIMEOUT_MS)
+
 /**
  * The terminals of one workspace on this Mac, with its tab and pane layout. (`--worktree active`
  * would mean the workspace of the caller's folder, not the one open in the window.)

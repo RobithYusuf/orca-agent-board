@@ -39,6 +39,33 @@ export function waitOf(result: unknown): WaitInfo {
  * Terminals worth asking whether their agent waits for its owner: live terminals of agents that
  * have not finished. Done agents and agents without a terminal are never asked.
  */
+/** Whether any agent has no terminal address: only then can one be asleep (Orca drops the address). */
+export function hasAddresslessAgents(result: unknown): boolean {
+  const worktrees = Array.isArray(obj(result)?.worktrees) ? (obj(result)!.worktrees as unknown[]) : []
+  return worktrees.some((entry) => {
+    const w = obj(entry)
+    return Boolean(w && w.isArchived !== true && Array.isArray(w.agents) && w.agents.map(obj).some((a) => a && !str(a.address)))
+  })
+}
+
+/**
+ * Asleep terminals by pane (`tabId:leafId`): Orca's sleep stops the pty and keeps the tab, so
+ * `terminal list` still lists it, not connected. Opening the tab wakes it and resumes the agent.
+ */
+export function parseAsleep(result: unknown): Record<string, string> {
+  const list = obj(result)?.terminals
+  const asleep: Record<string, string> = {}
+  for (const entry of Array.isArray(list) ? list : []) {
+    const t = obj(entry)
+    const handle = str(t?.handle)
+    if (!t || !handle.startsWith('term_') || t.connected !== false || t.orphaned === true) continue
+    const tab = str(t.tabId)
+    const leaf = str(t.leafId)
+    if (tab && leaf) asleep[`${tab}:${leaf}`] = handle
+  }
+  return asleep
+}
+
 export function probeTargets(result: unknown, limit = 24): string[] {
   const worktrees = Array.isArray(obj(result)?.worktrees) ? (obj(result)!.worktrees as unknown[]) : []
   const found: { handle: string; at: number }[] = []
@@ -168,7 +195,7 @@ export interface HostRead {
  * Cards for every agent Orca lists or still runs (workers started by another agent included), and a
  * row per workspace that has any. `waits` holds the terminals that were asked about agentWait.
  */
-export function readHost(hostKey: string, result: unknown, now: number, waits: Record<string, WaitInfo> = {}): HostRead {
+export function readHost(hostKey: string, result: unknown, now: number, waits: Record<string, WaitInfo> = {}, asleep: Record<string, string> = {}): HostRead {
   const read: HostRead = { cards: [], workspaces: [], selectors: {}, terminals: {}, activeWorktree: null, paths: {} }
   /** card key -> the card key of the pane that started it (Orca's parentPaneKey). */
   const parents = new Map<string, string>()
@@ -191,12 +218,13 @@ export function readHost(hostKey: string, result: unknown, now: number, waits: R
       const paneKey = str(agent.paneKey)
       if (!paneKey) continue
       const listed = obj(agent.activity)?.listed === true
-      if (!listed && agent.hasLivePty !== true) continue
       // Terminals have a `term_` handle; a chat (Orca Bots run as chats) has an Orca session id,
-      // which terminal commands refuse.
+      // which terminal commands refuse. A slept agent has none: its kept tab gives one.
       const address = str(agent.address)
+      const sleeping = !address && paneKey in asleep
+      if (!listed && agent.hasLivePty !== true && !sleeping) continue
       const chat = address.startsWith('orca_session_id:')
-      const terminal = chat ? '' : address
+      const terminal = chat ? '' : address || (sleeping ? asleep[paneKey] : '')
       const wait = terminal && terminal in waits ? waits[terminal] : undefined
       const column = agentColumn(agent, now, wait)
       columns.push(column)
@@ -228,6 +256,7 @@ export function readHost(hostKey: string, result: unknown, now: number, waits: R
         ...(terminal ? { terminal } : {}),
         ...(str(agent.orcaSessionId) || chat ? { sessionId: str(agent.orcaSessionId) || address.slice('orca_session_id:'.length) } : {}),
         ...(chat ? { chat: true } : {}),
+        ...(sleeping ? { sleeping: true } : {}),
         ...(str(w.bot) ? { bot: str(w.bot) } : {}),
         subagents: 0,
         parentKey: null,

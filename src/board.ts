@@ -5,11 +5,11 @@ import { latestReading, readerKeys, type RemoteReading } from './beacon'
 import type { BoardConfig, Card, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
 import { isChanged, readBranches, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
 import { DEFAULT_SYNC } from './protocol'
-import { DEVICE_COLORS, prettyHostName, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
+import { DEVICE_COLORS, prettyHostName, hasAddresslessAgents, parseAsleep, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
 import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead, listPlugins, pluginLogs } from './cli'
 import type { MacMemory } from './mac-memory'
 import type { StarSource } from './star'
-import { launchAgent, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
+import { launchAgent, listTerminals, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
 import { linkHost, parseRuns, parseWorkers, type Orchestration } from './runs'
 import { visibleTerminalsOf } from './cli'
 import { texts } from './i18n'
@@ -407,6 +407,13 @@ export function createBoard(deps: BoardDeps) {
     }
   }
 
+  /** Slept sessions' kept tabs, read only while some agent has no terminal address. */
+  async function readAsleep(result: unknown, environment: string | null): Promise<Record<string, string>> {
+    if (!hasAddresslessAgents(result)) return {}
+    const answer = await listTerminals(run, environment).catch(() => null)
+    return answer?.ok ? parseAsleep(answer.result) : {}
+  }
+
   function refreshHost(host: HostRuntime): Promise<void> {
     if (host.inflight) return host.inflight
     host.inflight = (async () => {
@@ -416,8 +423,12 @@ export function createBoard(deps: BoardDeps) {
       if (answer.ok) {
         // Settings first: alerts and git reads below follow what is stored, not the defaults.
         await loadConfig()
-        const [waits] = await Promise.all([probeWaits(probeTargets(answer.result), host.environment), refreshOrchestration(host)])
-        const read = readHost(host.key, answer.result, now(), waits)
+        const [waits, , asleep] = await Promise.all([
+          probeWaits(probeTargets(answer.result), host.environment),
+          refreshOrchestration(host),
+          readAsleep(answer.result, host.environment)
+        ])
+        const read = readHost(host.key, answer.result, now(), waits, asleep)
         const linked = linkHost(host.key, read.cards, read.terminals, host.orchestration)
         host.read = { ...read, cards: linked.cards, runs: linked.runs }
         alertNewNeeds(host)
