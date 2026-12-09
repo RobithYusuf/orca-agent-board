@@ -645,6 +645,8 @@ select, input[type="text"] {
 .gx-graph .gx-dot { transform: translateX(calc(var(--lane-scale) * var(--at, 0px))); }
 .crowded .gx-graph, .crowded .gx-graph-through { mask-image: linear-gradient(to right, #000 calc(100% - 8px), transparent); }
 .gx-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gx-unpushed { flex: none; display: inline-flex; margin-left: 4px; color: var(--cm-graph-ref, var(--orca-primary)); }
+.gx-unpushed .gx-icon { width: 12px; height: 12px; }
 .gx-age { flex: none; margin-left: 4px; font-size: 11px; color: var(--cm-dim); font-variant-numeric: tabular-nums; }
 .gx-refs { display: flex; align-items: center; gap: 4px; flex: none; max-width: 45%; overflow: hidden; }
 .gx-badge {
@@ -664,9 +666,10 @@ select, input[type="text"] {
 .gx-meta { padding: 3px 12px 2px; font-size: 11px; color: var(--cm-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gx-message {
   padding: 0 12px 2px; font-size: 11px; color: var(--cm-dim); white-space: pre-wrap; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden;
 }
 .gx-message.full { display: block; }
+.gx-more-btn[hidden] { display: none; }
 .gx-more-btn {
   display: flex; align-items: center; gap: 2px; margin: 0 0 4px; padding: 0 12px; border: 0; background: none;
   font-size: 11px; line-height: 16px; color: var(--cm-dim); cursor: pointer;

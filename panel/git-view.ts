@@ -75,6 +75,7 @@ const EN = {
   toPull: (count: number) => `${count} to pull`,
   detached: 'Detached HEAD',
   showMore: 'Show more',
+  unpushed: 'Not pushed yet',
   showLess: 'Show less',
   refresh: 'Refresh',
   close: 'Close',
@@ -139,6 +140,7 @@ const ID: GitText = {
   toPull: (count) => `${count} belum di-pull`,
   detached: 'HEAD terlepas (detached)',
   showMore: 'Selengkapnya',
+  unpushed: 'Belum di-push',
   showLess: 'Ringkas',
   refresh: 'Muat ulang',
   close: 'Tutup',
@@ -343,6 +345,9 @@ const LIST_ITEM = /^\s*([-*+•]|\d+[.)])\s/
 const TRAILER = /^[A-Za-z][\w-]*: /
 
 /** A commit body for a narrow card: hard breaks within a paragraph are joined; lists, code and trailers keep their lines. */
+const MESSAGE_TIP_CHARS = 700
+const clipText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
 export function reflow(body: string): string {
   return body
     .replace(/\r\n?/g, '\n')
@@ -351,7 +356,14 @@ export function reflow(body: string): string {
       const lines = paragraph.split('\n')
       if (lines.every((line) => TRAILER.test(line))) return paragraph
       let out = lines[0]
-      for (const line of lines.slice(1)) out += LIST_ITEM.test(line) || /^[ \t]/.test(line) ? `\n${line}` : ` ${line.trimStart()}`
+      let inItem = LIST_ITEM.test(lines[0])
+      for (const line of lines.slice(1)) {
+        if (LIST_ITEM.test(line)) {
+          out += `\n${line}`
+          inItem = true
+        } else if (/^[ \t]/.test(line) && !inItem) out += `\n${line}`
+        else out += ` ${line.trimStart()}`
+      }
       return out
     })
     .join('\n\n')
@@ -494,10 +506,13 @@ function commitFiles(ui: GitUi, commit: GitCommit, row: GraphRow, text: GitText,
 }
 
 function commitBody(ui: GitUi, detail: GitCommitDetail, text: GitText): string {
-  // The first three lines; "Show more" (when there is more) opens the rest below.
+  // The first line; "Show more" (when there is more) opens the rest below. While it is cut short,
+  // pointing at it shows the whole message (`data-whole` becomes its tip once the panel sees it cut).
   const full = ui.fullMessages.has(detail.sha)
-  const message = detail.body
-    ? `<div class="gx-message${full ? ' full' : ''}">${esc(reflow(detail.body))}</div>` +
+  const body = detail.body ? reflow(detail.body) : ''
+  const whole = full ? '' : ` data-whole="${esc(`${detail.subject}\n${clipText(body, MESSAGE_TIP_CHARS)}`)}"`
+  const message = body
+    ? `<div class="gx-message${full ? ' full' : ''}"${whole}>${esc(body)}</div>` +
       `<button type="button" class="gx-more-btn" data-action="git-toggle-message" data-sha="${esc(detail.sha)}" aria-expanded="${full}">` +
       `${gxIcon('chevron-down', 'gx-icon gx-chevron')}<span>${esc(full ? text.showLess : text.showMore)}</span></button>`
     : ''
@@ -528,7 +543,7 @@ function commitsSection(ui: GitUi, detail: GitDetail, text: GitText, locale: str
     .map((commit, index) => {
       const row = graph[index]
       const expanded = ui.expanded.has(commit.sha)
-      const title = `${commit.subject}\n${commit.short} · ${commit.author} · ${fullDate(commit.at, locale)}`
+      const title = `${commit.subject}\n${commit.short} · ${commit.author} · ${fullDate(commit.at, locale)}${commit.unpushed ? `\n${text.unpushed}` : ''}`
       const label = `${expanded ? text.hideFiles : text.showFiles}: ${commit.short} ${commit.subject}`
       return (
         `<div class="gx-commit${expanded ? ' expanded' : ''}">` +
@@ -537,6 +552,7 @@ function commitsSection(ui: GitUi, detail: GitDetail, text: GitText, locale: str
         gxIcon('chevron-down', expanded ? 'gx-icon gx-chevron' : 'gx-icon gx-chevron folded') +
         `<span class="gx-subject">${esc(commit.subject)}</span>` +
         refBadges(commit.refs) +
+        (commit.unpushed ? `<span class="gx-unpushed" aria-label="${esc(text.unpushed)}">${gxIcon('arrow-up', 'gx-icon xs')}</span>` : '') +
         `<span class="gx-age">${esc(shortAge(commit.at, now, locale))}</span>` +
         '</button>' +
         (expanded ? commitFiles(ui, commit, row, text, locale) : '') +

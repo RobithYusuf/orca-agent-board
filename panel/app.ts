@@ -40,6 +40,23 @@ function isEditing(): boolean {
   return !!el && root.contains(el) && (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'text')
 }
 
+/**
+ * "Show more" only under a commit message longer than its one line; such a message also shows the
+ * whole of it as a tip when pointed at.
+ */
+function fitMessages(): void {
+  for (const button of root.querySelectorAll<HTMLElement>('.gx-more-btn[aria-expanded="false"]')) {
+    const message = button.previousElementSibling as HTMLElement | null
+    const cut = !!message && message.scrollHeight > message.clientHeight + 1
+    button.hidden = !cut
+    if (!message) continue
+    if (cut && message.dataset.whole) message.dataset.gxTip = message.dataset.whole
+    else delete message.dataset.gxTip
+  }
+}
+// A narrower panel wraps a message onto more lines.
+new ResizeObserver(() => fitMessages()).observe(root)
+
 function paint(): void {
   if (isEditing()) {
     pendingRender = true
@@ -69,6 +86,7 @@ function paint(): void {
   const gitDiff = root.querySelector<HTMLElement>('.gx-diff-scroll')
   if (gitDiff) gitDiffScroll = { key: state.git?.opened ?? '', top: gitDiff.scrollTop, left: gitDiff.scrollLeft }
   root.innerHTML = render(state)
+  fitMessages()
   root.querySelectorAll<HTMLElement>('[data-column] .column-body').forEach((el) => {
     const key = el.parentElement?.dataset.column
     if (key && scrolls.has(key)) el.scrollTop = scrolls.get(key)!

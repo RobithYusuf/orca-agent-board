@@ -398,8 +398,28 @@ export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, l
     summary: summaryOf(branch, all),
     changes,
     changesTruncated: all.length > MAX_CHANGES,
-    commits: found.slice(0, count),
+    commits: await markUnpushed(run, cwd, target, found.slice(0, count)),
     hasMore: found.length > count
+  }
+}
+
+const MAX_UNPUSHED = 1000
+
+/**
+ * Marks the commits on no remote branch: those `git log <target> --not --remotes` finds. A
+ * repository without remote branches has nothing to push to: none is marked. Read only.
+ */
+export async function markUnpushed(run: GitRunner, cwd: string, target: string, commits: GitCommit[]): Promise<GitCommit[]> {
+  if (commits.length === 0) return commits
+  try {
+    const remotes = await run(cwd, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes'], 64 * 1024)
+    if (!remotes.trim()) return commits
+    const out = await run(cwd, ['log', '--format=%H', `-n${MAX_UNPUSHED}`, target, '--not', '--remotes', '--'], 1024 * 1024)
+    const local = new Set(out.split('\n').filter(Boolean))
+    if (local.size === 0) return commits
+    return commits.map((commit) => (local.has(commit.sha) ? { ...commit, unpushed: true as const } : commit))
+  } catch {
+    return commits
   }
 }
 

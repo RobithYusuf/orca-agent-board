@@ -218,6 +218,8 @@ export interface GitCommit {
   author: string
   parents: string[]
   refs: GitCommitRef[]
+  /** On no remote branch yet: not pushed. Absent in a repository without remote branches. */
+  unpushed?: true
 }
 
 /** What the preview under a card shows: uncommitted changes, then the commits of HEAD. */

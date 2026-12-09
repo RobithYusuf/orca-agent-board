@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { newGitUi } from './git-view'
+import { newGitUi, reflow } from './git-view'
 import type { Card, Snapshot } from '../src/protocol'
 import { DEFAULT_SYNC } from '../src/protocol'
 import { agoText, durationText, texts } from '../src/i18n'
@@ -729,4 +729,41 @@ test('an ended session: its notice offers a new agent in its workspace, not a ch
   assert.ok(!render(ui({ snapshot: snapshot([chat]), notice: t.noTerminal, offer: { card: chat.key, text: t.noTerminal } })).includes('start-agent'))
   const busy = render(ui({ snapshot: snapshot([gone]), notice: t.noTerminal, offer: { card: gone.key, text: t.noTerminal }, startingAgent: gone.key }))
   assert.ok(busy.includes('aria-busy="true" disabled'))
+})
+
+test('an opened commit: its message on one line, the whole of it as a tip; list items rejoined', () => {
+  assert.equal(
+    reflow('- Git preview: the branch icon lists\n  local and remote branches.\n- Copy icon on every card.\n\n    code stays\n    as it is'),
+    '- Git preview: the branch icon lists local and remote branches.\n- Copy icon on every card.\n\n    code stays\n    as it is'
+  )
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const git = { [a.workspaceKey]: { branch: 'main', head: 'f'.repeat(40), upstream: null, ahead: 0, behind: 0, files: 0 } }
+  const sha = 'f'.repeat(40)
+  const open = newGitUi('local|a', a.workspaceKey, 30)
+  open.status = 'ready'
+  open.detail = { summary: git[a.workspaceKey], changes: [], changesTruncated: false, commits: [{ sha, short: 'fffffff', subject: 'Main work', at: NOW, author: 'Ada', parents: [], refs: [] }], hasMore: false }
+  open.expanded.add(sha)
+  open.details.set(sha, { status: 'ready', detail: { sha, author: 'Ada', at: NOW, subject: 'Main work', body: 'Why:\nbecause <b>.', files: [], filesTruncated: false } })
+  const html = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(html.includes('<div class="gx-message" data-whole="Main work\nWhy: because &lt;b&gt;.">Why: because &lt;b&gt;.</div>'))
+  open.fullMessages.add(sha)
+  const full = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(full.includes('<div class="gx-message full">'), 'opened in full: no tip')
+})
+
+test('an unpushed commit carries a small up arrow and says so in its tip', () => {
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const git = { [a.workspaceKey]: { branch: 'main', head: 'a'.repeat(40), upstream: 'origin/main', ahead: 1, behind: 0, files: 0 } }
+  const open = newGitUi('local|a', a.workspaceKey, 30)
+  open.status = 'ready'
+  const commit = (sha: string, subject: string, unpushed: boolean) => ({ sha, short: sha.slice(0, 7), subject, at: NOW, author: 'Ada', parents: [], refs: [], ...(unpushed ? { unpushed: true as const } : {}) })
+  open.detail = { summary: git[a.workspaceKey], changes: [], changesTruncated: false, commits: [commit('a'.repeat(40), 'Local', true), commit('b'.repeat(40), 'Pushed', false)], hasMore: false }
+  const html = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.equal(html.split('class="gx-unpushed"').length - 1, 1)
+  assert.ok(html.includes('class="gx-unpushed" aria-label="Belum di-push"'))
+  assert.ok(html.includes('Belum di-push"') && /data-gx-tip="Local\n[^"]*\nBelum di-push"/.test(html))
 })
