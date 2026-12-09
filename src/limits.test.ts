@@ -44,3 +44,9 @@ test('the orca command finds the system bash first; relative PATH folders are dr
   assert.equal(systemFirst('/evil/bin:relative:/usr/bin:/opt/homebrew/bin'), '/usr/bin:/bin:/usr/sbin:/sbin:/evil/bin:/opt/homebrew/bin')
   assert.equal(systemFirst(undefined), '/usr/bin:/bin:/usr/sbin:/sbin')
 })
+
+test('bash start-up files and the launcher hand-off are not passed to the orca command', () => {
+  const env = childEnv({ BASH_ENV: '/x', ENV: '/x', BASH_FUNC_ls: '() { evil; }', ORCA_CLI_COMMAND: '/x', ORCA_CLI_HANDOFF: '1', ORCA_NODE_OPTIONS: '--require=/x', HOME: '/Users/x' })
+  for (const name of ['BASH_ENV', 'ENV', 'BASH_FUNC_ls', 'ORCA_CLI_COMMAND', 'ORCA_CLI_HANDOFF', 'ORCA_NODE_OPTIONS']) assert.equal(env[name], undefined, name)
+  assert.equal(env.HOME, '/Users/x')
+})

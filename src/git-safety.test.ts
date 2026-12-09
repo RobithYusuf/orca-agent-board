@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { createGitFiles, createGitIndexRunner, createGitRunner, filterOverrides, findGit, GIT_PATH, gitEnv, readDetail, readDiff, stagePaths } from './git'
+import { createGitFiles, createGitIndexRunner, createGitRunner, filterOverrides, findGit, GIT_PATH, gitEnv, readDetail, readDiff, stagePaths, workTreeOf } from './git'
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'ada@example.com', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'ada@example.com' }
 const gitIn = (cwd: string) => (...args: string[]) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8' })
@@ -104,4 +104,37 @@ test('git runs only from its install folders; a git in an inherited PATH is neve
   assert.equal(findGit((p) => p === '/opt/homebrew/bin/git' || p === '/usr/bin/git'), '/opt/homebrew/bin/git')
   assert.equal(findGit((p) => p === '/evil/bin/git'), null)
   assert.ok(!GIT_PATH.split(':').some((dir) => !['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].includes(dir)))
+})
+
+test('workTreeOf: the folder holding .git, from the workspace upwards', async () => {
+  const there = (paths: string[]) => async (p: string) => paths.includes(p)
+  assert.equal(await workTreeOf('/w/repo', there(['/w/repo/.git'])), '/w/repo')
+  assert.equal(await workTreeOf('/w/repo/sub/dir/', there(['/w/repo/.git'])), '/w/repo')
+  assert.equal(await workTreeOf('/w/repo', there([])), null)
+  assert.equal(await workTreeOf('relative', there(['relative/.git'])), null)
+})
+
+test("a repository's core.worktree cannot move the board's reads or staging to another folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-board-worktree-'))
+  const work = join(dir, 'work')
+  const elsewhere = join(dir, 'elsewhere')
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main', work])
+    execFileSync('git', ['init', '-q', '-b', 'main', elsewhere])
+    writeFileSync(join(elsewhere, 'secret.txt'), 'PRIVATE\n')
+    writeFileSync(join(work, 'mine.txt'), 'mine\n')
+    gitIn(work)('config', 'core.worktree', elsewhere)
+    // The attack works on plain git: it lists the other folder's file.
+    assert.match(gitIn(work)('status', '--porcelain', '--untracked-files=all'), /secret\.txt/)
+
+    const detail = await readDetail(createGitRunner(), createGitFiles(), work)
+    const paths = detail.changes.map((c) => c.path)
+    assert.ok(paths.includes('mine.txt'), 'the workspace itself is read')
+    assert.ok(!paths.includes('secret.txt'), 'the other folder is not')
+    await stagePaths(createGitIndexRunner(), work, 'all', async () => undefined)
+    const staged = execFileSync('git', ['--work-tree', work, 'diff', '--cached', '--name-only'], { cwd: work, encoding: 'utf8' })
+    assert.ok(staged.includes('mine.txt') && !staged.includes('secret.txt'), staged)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -129,22 +129,49 @@ function runGit(git: string, cwd: string, args: string[], maxBuffer: number, env
   })
 }
 
+/**
+ * The folder holding `.git` (a folder, or a file in a linked worktree), from `cwd` upwards: the
+ * working tree as git finds it, before any config. Null when there is none.
+ */
+export async function workTreeOf(cwd: string, exists: (path: string) => Promise<boolean> = entryExists): Promise<string | null> {
+  if (!cwd.startsWith('/')) return null
+  let dir = cwd.replace(/\/+$/, '') || '/'
+  for (;;) {
+    if (await exists(`${dir === '/' ? '' : dir}/.git`)) return dir
+    if (dir === '/') return null
+    dir = dir.slice(0, dir.lastIndexOf('/')) || '/'
+  }
+}
+
+async function entryExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function gitRunner(check: (args: readonly string[]) => void): GitRunner {
   return async (cwd, args, maxBuffer = 8 * 1024 * 1024) => {
     check(args)
     const git = findGit()
     if (!git) throw new Error('git not found')
+    // A repository's config can move its working tree anywhere (core.worktree): git reads, and
+    // staging adds, only the folder the card's workspace really is.
+    const top = await workTreeOf(cwd)
+    if (!top) throw new Error('not a git repository')
     const env = gitEnv(process.env, GIT_PATH)
     // The filter drivers defined right now and where, read just before the command. Reading config
     // runs nothing; exit 1 means none is defined.
-    const config = await runGit(git, cwd, ['config', '-z', '--show-scope', '--get-regexp', '^filter\\.'], 1024 * 1024, env)
+    const config = await runGit(git, cwd, [`--work-tree=${top}`, 'config', '-z', '--show-scope', '--get-regexp', '^filter\\.'], 1024 * 1024, env)
     if (!config.ok && config.code !== 1) throw new Error(config.err.trim().split('\n')[0] || 'git config failed')
     const filters = filterOverrides(config.ok ? config.out : '')
     // log.showSignature would run gpg on every commit listed and put its output between them.
     // A submodule's dirt is found by running git inside it, with that submodule's own config (its own
     // filters): status and diff leave it out, and still show a submodule moved to another commit.
     const command = args[0] === 'status' || args[0] === 'diff' ? [args[0], '--ignore-submodules=dirty', ...args.slice(1)] : args
-    const full = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...filters, ...command]
+    const full = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...filters, `--work-tree=${top}`, ...command]
     const answer = await runGit(git, cwd, full, maxBuffer, env)
     if (answer.ok) return answer.out
     throw new Error(answer.err.trim().split('\n')[0] || 'git failed')
