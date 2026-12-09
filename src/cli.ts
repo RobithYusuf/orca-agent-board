@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { childEnv } from './child-env'
+import { childEnv, systemFirst } from './child-env'
 
 export interface CliAnswer {
   ok: boolean
@@ -103,7 +103,7 @@ export function createCliRunner(cli: string | null = findCli()): CliRunner {
         resolve({ ok: false, result: null, error: { code: 'cli_missing', message: 'Orca command line not found.' } })
         return
       }
-      execFile(cli, [...args, '--json'], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: childEnv(process.env), windowsHide: true }, (error, stdout) => {
+      execFile(cli, [...args, '--json'], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env: childEnv(process.env, { PATH: systemFirst(process.env.PATH) }), windowsHide: true }, (error, stdout) => {
         if (stdout && stdout.trim()) {
           resolve(parseAnswer(stdout))
           return

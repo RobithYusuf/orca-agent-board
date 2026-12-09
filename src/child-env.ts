@@ -9,3 +9,14 @@ export function childEnv(base: Record<string, string | undefined>, extra: Record
   for (const [name, value] of Object.entries(base)) if (!LOADER_ENV.test(name)) env[name] = value
   return { ...env, ...extra }
 }
+
+/**
+ * PATH with the system folders first. The `orca` command is a script that starts with
+ * `#!/usr/bin/env bash`: env looks bash up in PATH, and a bash placed earlier in an inherited PATH
+ * must not be the one it finds. The rest of PATH stays for what Orca itself runs.
+ */
+export function systemFirst(path: string | undefined): string {
+  const system = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
+  const rest = (path ?? '').split(':').filter((dir) => dir.startsWith('/') && !system.includes(dir))
+  return [...system, ...rest].join(':')
+}

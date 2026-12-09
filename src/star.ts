@@ -25,14 +25,12 @@ export function starAccepted(stdout: unknown): boolean {
   return typeof stdout === 'string' && /^HTTP\/\d(\.\d)? 204\b/.test(stdout.trimStart())
 }
 
-/** Where `gh` may be, best first: the usual install places, then the folders of PATH (absolute ones only). */
+/** Where `gh` may be, best first. On macOS and Linux only the usual install places: a `gh` placed in an inherited PATH is never run. Windows has no such places, so PATH (absolute folders only). */
 export function ghPlaces(platform: string, pathEnv: string | undefined, home: string | undefined): string[] {
   const windows = platform === 'win32'
   const [sep, slash, name] = windows ? [';', '\\', 'gh.exe'] : [':', '/', 'gh']
   const absolute = (dir: string) => (windows ? /^[A-Za-z]:[\\/]/.test(dir) : dir.startsWith('/'))
-  // The install places come first: a `gh` placed earlier in an inherited PATH is not the one run.
-  const dirs = windows ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
-  dirs.push(...(pathEnv ?? '').split(sep).filter(absolute))
+  const dirs = windows ? (pathEnv ?? '').split(sep).filter(absolute) : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
   if (!windows && home && absolute(home)) dirs.push(`${home}/.local/bin`)
   return [...new Set(dirs.map((dir) => `${dir.replace(/[\\/]+$/, '')}${slash}${name}`))]
 }

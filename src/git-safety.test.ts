@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { createGitFiles, createGitIndexRunner, createGitRunner, filterOverrides, gitEnv, readDetail, readDiff, stagePaths } from './git'
+import { createGitFiles, createGitIndexRunner, createGitRunner, filterOverrides, findGit, GIT_PATH, gitEnv, readDetail, readDiff, stagePaths } from './git'
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'ada@example.com', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'ada@example.com' }
 const gitIn = (cwd: string) => (...args: string[]) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8' })
@@ -97,4 +97,11 @@ test("a submodule's own filter does not run when the board reads its parent", as
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('git runs only from its install folders; a git in an inherited PATH is never run', () => {
+  assert.equal(findGit((p) => p === '/usr/bin/git'), '/usr/bin/git')
+  assert.equal(findGit((p) => p === '/opt/homebrew/bin/git' || p === '/usr/bin/git'), '/opt/homebrew/bin/git')
+  assert.equal(findGit((p) => p === '/evil/bin/git'), null)
+  assert.ok(!GIT_PATH.split(':').some((dir) => !['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].includes(dir)))
 })

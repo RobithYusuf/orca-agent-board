@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { bounded, MAX_LIST, MAX_REQUEST_CHARS, stringList, text, tooLarge } from './limits'
 import { normalizeConfig } from './board'
-import { childEnv } from './child-env'
+import { childEnv, systemFirst } from './child-env'
 
 test('a request too large to read is refused before the handler runs', () => {
   let ran = 0
@@ -38,4 +38,9 @@ test('child programs get no loader variables; the rest is kept', () => {
   assert.equal(env.HOME, '/Users/x')
   assert.equal(env.ORCA_ENVIRONMENT, 'local')
   assert.equal(childEnv({ ELECTRON_RUN_AS_NODE: '1' }).ELECTRON_RUN_AS_NODE, undefined)
+})
+
+test('the orca command finds the system bash first; relative PATH folders are dropped', () => {
+  assert.equal(systemFirst('/evil/bin:relative:/usr/bin:/opt/homebrew/bin'), '/usr/bin:/bin:/usr/sbin:/sbin:/evil/bin:/opt/homebrew/bin')
+  assert.equal(systemFirst(undefined), '/usr/bin:/bin:/usr/sbin:/sbin')
 })

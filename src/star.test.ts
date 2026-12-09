@@ -11,7 +11,7 @@ test('the star goes to this plugin\'s own repository on github.com, and only a 2
 })
 
 test('where gh is looked for: absolute PATH folders first, then the usual places', () => {
-  assert.deepEqual(ghPlaces('darwin', '/custom/bin:relative/bin::/opt/homebrew/bin/', '/Users/x'), ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh', '/custom/bin/gh', '/Users/x/.local/bin/gh'])
+  assert.deepEqual(ghPlaces('darwin', '/custom/bin:relative/bin::/opt/homebrew/bin/', '/Users/x'), ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh', '/Users/x/.local/bin/gh'])
   assert.deepEqual(ghPlaces('win32', 'C:\\Tools;bin;D:\\gh\\', undefined), ['C:\\Tools\\gh.exe', 'D:\\gh\\gh.exe'])
 })
 

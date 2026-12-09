@@ -5,7 +5,7 @@
 // `--`, no external diff or textconv programs, and the filter drivers a repository's own config
 // defines (clean, smudge, process) switched off, so it cannot make a read, or staging, run something. Paired servers are out of reach: Orca gives no git state for them.
 import { execFile } from 'node:child_process'
-import { constants } from 'node:fs'
+import { constants, existsSync } from 'node:fs'
 import { lstat, open, readlink, realpath, stat } from 'node:fs/promises'
 import type { GitArea, GitBranch, GitBranches, GitWorktree, GitCommit, GitCommitDetail, GitCommitRef, GitDetail, GitDiff, GitDiffSource, GitFileChange, GitStatus, GitSummary, GitWorkingChange } from './protocol'
 import { childEnv } from './child-env'
@@ -110,12 +110,19 @@ export function filterOverrides(configOut: string): string[] {
   return flags
 }
 
-/** Git's system folders before the inherited PATH: a `git` placed earlier in PATH is not the one run. */
-export const GIT_PATH = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', process.env.PATH].filter(Boolean).join(':')
+/** The folders git is installed in. Only these: a `git` placed anywhere in an inherited PATH is never run. */
+const GIT_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
+/** What git itself finds programs in (git-lfs): the same folders and the system's own, nothing inherited. */
+export const GIT_PATH = [...GIT_DIRS, '/bin'].join(':')
 
-function runGit(cwd: string, args: string[], maxBuffer: number, env: Record<string, string | undefined>): Promise<{ ok: boolean; code: number | null; out: string; err: string }> {
+/** The git program, as a full path; null when none of the install folders holds one. */
+export function findGit(exists: (path: string) => boolean = existsSync): string | null {
+  return GIT_DIRS.map((dir) => `${dir}/git`).find((path) => exists(path)) ?? null
+}
+
+function runGit(git: string, cwd: string, args: string[], maxBuffer: number, env: Record<string, string | undefined>): Promise<{ ok: boolean; code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout: 15000, maxBuffer, env, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(git, args, { cwd, timeout: 15000, maxBuffer, env, windowsHide: true }, (error, stdout, stderr) => {
       const code = error ? ((error as { code?: unknown }).code as number | null) ?? null : 0
       resolve({ ok: !error, code: typeof code === 'number' ? code : null, out: String(stdout), err: String(stderr || error?.message || '') })
     })
@@ -125,10 +132,12 @@ function runGit(cwd: string, args: string[], maxBuffer: number, env: Record<stri
 function gitRunner(check: (args: readonly string[]) => void): GitRunner {
   return async (cwd, args, maxBuffer = 8 * 1024 * 1024) => {
     check(args)
+    const git = findGit()
+    if (!git) throw new Error('git not found')
     const env = gitEnv(process.env, GIT_PATH)
     // The filter drivers defined right now and where, read just before the command. Reading config
     // runs nothing; exit 1 means none is defined.
-    const config = await runGit(cwd, ['config', '-z', '--show-scope', '--get-regexp', '^filter\\.'], 1024 * 1024, env)
+    const config = await runGit(git, cwd, ['config', '-z', '--show-scope', '--get-regexp', '^filter\\.'], 1024 * 1024, env)
     if (!config.ok && config.code !== 1) throw new Error(config.err.trim().split('\n')[0] || 'git config failed')
     const filters = filterOverrides(config.ok ? config.out : '')
     // log.showSignature would run gpg on every commit listed and put its output between them.
@@ -136,7 +145,7 @@ function gitRunner(check: (args: readonly string[]) => void): GitRunner {
     // filters): status and diff leave it out, and still show a submodule moved to another commit.
     const command = args[0] === 'status' || args[0] === 'diff' ? [args[0], '--ignore-submodules=dirty', ...args.slice(1)] : args
     const full = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...filters, ...command]
-    const answer = await runGit(cwd, full, maxBuffer, env)
+    const answer = await runGit(git, cwd, full, maxBuffer, env)
     if (answer.ok) return answer.out
     throw new Error(answer.err.trim().split('\n')[0] || 'git failed')
   }
