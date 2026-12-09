@@ -10,6 +10,7 @@
 //   written.
 // - "Rapikan board" (planTidy) is the only way to fix the existing backlog, after a preview.
 import type { Column, SyncChange, SyncConfig, WorkspaceRow } from './protocol'
+import { MAX_LIST, MAX_TEXT } from './limits'
 
 export type Bucket = 'active' | 'done'
 export type SyncState = Record<string, { bucket: Bucket }>
@@ -118,9 +119,10 @@ export function normalizeSync(value: unknown, defaults: SyncConfig): SyncConfig 
     hosts,
     activeStatus: id(v.activeStatus, defaults.activeStatus),
     doneStatus: id(v.doneStatus, defaults.doneStatus),
+    // Lists from stored settings or the panel: short strings, at most MAX_LIST of them.
     protectedStatuses: Array.isArray(v.protectedStatuses)
-      ? v.protectedStatuses.filter((s): s is string => typeof s === 'string')
+      ? v.protectedStatuses.slice(0, MAX_LIST).filter((s): s is string => typeof s === 'string' && s.length <= MAX_TEXT)
       : [...defaults.protectedStatuses],
-    ...(Array.isArray(v.onlyWorkspaces) ? { onlyWorkspaces: v.onlyWorkspaces.filter((s): s is string => typeof s === 'string') } : {})
+    ...(Array.isArray(v.onlyWorkspaces) ? { onlyWorkspaces: v.onlyWorkspaces.slice(0, MAX_LIST).filter((s): s is string => typeof s === 'string' && s.length <= MAX_TEXT) } : {})
   }
 }

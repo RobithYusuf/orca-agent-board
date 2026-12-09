@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { REPOSITORY } from './protocol'
+import { childEnv } from './child-env'
 
 /** On github.com whatever host `gh` prefers, and with the status line printed so it can be checked. */
 export const STAR_ARGS = ['api', '--hostname', 'github.com', '--include', '--method', 'PUT', '-H', 'Accept: application/vnd.github+json', `/user/starred/${REPOSITORY}`] as const
@@ -24,13 +25,15 @@ export function starAccepted(stdout: unknown): boolean {
   return typeof stdout === 'string' && /^HTTP\/\d(\.\d)? 204\b/.test(stdout.trimStart())
 }
 
-/** Where `gh` may be, best first: the folders of PATH (absolute ones only), then the usual install places. */
+/** Where `gh` may be, best first: the usual install places, then the folders of PATH (absolute ones only). */
 export function ghPlaces(platform: string, pathEnv: string | undefined, home: string | undefined): string[] {
   const windows = platform === 'win32'
   const [sep, slash, name] = windows ? [';', '\\', 'gh.exe'] : [':', '/', 'gh']
   const absolute = (dir: string) => (windows ? /^[A-Za-z]:[\\/]/.test(dir) : dir.startsWith('/'))
-  const dirs = (pathEnv ?? '').split(sep).filter(absolute)
-  if (!windows) dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', ...(home && absolute(home) ? [`${home}/.local/bin`] : []))
+  // The install places come first: a `gh` placed earlier in an inherited PATH is not the one run.
+  const dirs = windows ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
+  dirs.push(...(pathEnv ?? '').split(sep).filter(absolute))
+  if (!windows && home && absolute(home)) dirs.push(`${home}/.local/bin`)
   return [...new Set(dirs.map((dir) => `${dir.replace(/[\\/]+$/, '')}${slash}${name}`))]
 }
 
@@ -71,7 +74,7 @@ export function createStar(options: { platform?: string; env?: Record<string, st
         // `gh` keeps its sign-in where the person's own shell would find it; it must not prompt, and its debug output is not wanted.
         const { GH_DEBUG: _debug, DEBUG: _verbose, ...rest } = env
         try {
-          return starAccepted(await exec(gh, STAR_ARGS, { ...rest, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' }))
+          return starAccepted(await exec(gh, STAR_ARGS, childEnv(rest, { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' })))
         } catch {
           return false
         }

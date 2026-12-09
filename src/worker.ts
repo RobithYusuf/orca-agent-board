@@ -11,6 +11,7 @@ import { createStar } from './star'
 import { createCpuSampler } from './cpu'
 import { BEACON_INTERVAL_MS, createBeaconWriter } from './beacon'
 import type { BoardConfig } from './protocol'
+import { bounded, stringList, text } from './limits'
 
 let runnerForTests: CliRunner | null = null
 let current: Board | null = null
@@ -53,28 +54,32 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.events.on('agent.status.changed', () => board.localChanged())
 
-  orca.panels.handle('board.snapshot', (input) => board.snapshotFor(input ?? {}))
-  orca.panels.handle('board.open', ({ cardKey }) => board.open(cardKey))
-  orca.panels.handle('board.startAgent', ({ cardKey }) => board.startAgent(String(cardKey)))
-  orca.panels.handle('board.icon', ({ repoKey }) => board.icon(repoKey))
-  orca.panels.handle('board.diff', ({ cardKey, path, staged }) => board.diff(String(cardKey), String(path), staged === true))
-  orca.panels.handle('board.git', ({ cardKey, limit, ref, path }) =>
-    board.gitDetail(String(cardKey), typeof limit === 'number' ? limit : undefined, typeof ref === 'string' ? ref : undefined, typeof path === 'string' ? path : undefined)
+  orca.panels.handle('board.snapshot', bounded((input) => board.snapshotFor(input ?? {})))
+  orca.panels.handle('board.open', bounded(({ cardKey }) => board.open(text(cardKey))))
+  orca.panels.handle('board.startAgent', bounded(({ cardKey }) => board.startAgent(text(cardKey))))
+  orca.panels.handle('board.icon', bounded(({ repoKey }) => board.icon(text(repoKey))))
+  orca.panels.handle('board.diff', bounded(({ cardKey, path, staged }) => board.diff(text(cardKey), text(path), staged === true)))
+  orca.panels.handle('board.git', bounded(({ cardKey, limit, ref, path }) =>
+      board.gitDetail(text(cardKey), typeof limit === 'number' ? limit : undefined, typeof ref === 'string' ? text(ref) : undefined, typeof path === 'string' ? text(path) : undefined)
+    )
   )
-  orca.panels.handle('board.gitBranches', ({ cardKey }) => board.gitBranches(String(cardKey)))
-  orca.panels.handle('board.gitCommit', ({ cardKey, sha }) => board.gitCommit(String(cardKey), String(sha)))
-  orca.panels.handle('board.gitDiff', ({ cardKey, source }) => board.gitDiff(String(cardKey), source))
-  orca.panels.handle('board.gitStage', ({ cardKey, stage, paths, all }) => {
-    const list = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
-    if (all !== true && list.length === 0) return { ok: false as const, message: 'no files to stage' }
-    return board.gitStage(String(cardKey), stage === true, all === true ? 'all' : list)
-  })
-  orca.panels.handle('board.star', () => board.star())
-  orca.panels.handle('config.set', ({ config }) => board.setConfig(config as BoardConfig))
-  orca.panels.handle('sync.preview', () => board.syncPreview())
-  orca.panels.handle('sync.apply', ({ workspaceKeys }) => board.syncApply(workspaceKeys))
-  orca.panels.handle('sync.undo', ({ batchId }) => board.syncUndo(batchId))
-  orca.panels.handle('sync.log', () => board.syncLog())
+  orca.panels.handle('board.gitBranches', bounded(({ cardKey }) => board.gitBranches(text(cardKey))))
+  orca.panels.handle('board.gitCommit', bounded(({ cardKey, sha }) => board.gitCommit(text(cardKey), text(sha))))
+  orca.panels.handle('board.gitDiff', bounded(({ cardKey, source }) => board.gitDiff(text(cardKey), source)))
+  orca.panels.handle('board.gitStage', bounded(({ cardKey, stage, paths, all }) => {
+      // At most MAX_LIST paths, as the change list itself is capped: more is refused, not cut.
+      const list = all === true ? [] : stringList(paths)
+      if (list === null) return { ok: false as const, message: 'too many files to stage at once' }
+      if (all !== true && list.length === 0) return { ok: false as const, message: 'no files to stage' }
+      return board.gitStage(text(cardKey), stage === true, all === true ? 'all' : list)
+    })
+  )
+  orca.panels.handle('board.star', bounded(() => board.star()))
+  orca.panels.handle('config.set', bounded(({ config }) => board.setConfig(config as BoardConfig)))
+  orca.panels.handle('sync.preview', bounded(() => board.syncPreview()))
+  orca.panels.handle('sync.apply', bounded(({ workspaceKeys }) => board.syncApply(stringList(workspaceKeys) ?? [])))
+  orca.panels.handle('sync.undo', bounded(({ batchId }) => board.syncUndo(text(batchId))))
+  orca.panels.handle('sync.log', bounded(() => board.syncLog()))
 
   board.start()
 }

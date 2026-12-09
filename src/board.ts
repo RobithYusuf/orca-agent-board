@@ -164,12 +164,16 @@ const AWAY = '\u0000away'
 /** How long a card opened from the board stays marked while the window has not shown it yet. */
 const PIN_GRACE_MS = 12000
 
+/** Paired servers plus this Mac: far above any real setup. */
+const MAX_DEVICES = 64
+
 export function normalizeConfig(value: unknown): BoardConfig {
   const v = (value && typeof value === 'object' ? value : {}) as Partial<BoardConfig>
   const devices: BoardConfig['devices'] = {}
   if (v.devices && typeof v.devices === 'object') {
-    for (const [key, device] of Object.entries(v.devices)) {
-      if (!device || typeof device !== 'object') continue
+    // A few machines at most; a settings object with thousands of entries is cut, not kept.
+    for (const [key, device] of Object.entries(v.devices).slice(0, MAX_DEVICES)) {
+      if (!device || typeof device !== 'object' || key.length > 200) continue
       const label = typeof device.label === 'string' ? device.label.trim().slice(0, 32) : ''
       const color = Number.isInteger(device.color) && device.color! >= 0 && device.color! < DEVICE_COLORS ? device.color : undefined
       devices[key] = { ...(label ? { label } : {}), ...(color !== undefined ? { color } : {}) }
@@ -849,6 +853,7 @@ export function createBoard(deps: BoardDeps) {
   }
 
   const starting = new Set<string>()
+
 
   /**
    * A session whose terminal is gone: a new agent of the same kind in the same workspace, shown in

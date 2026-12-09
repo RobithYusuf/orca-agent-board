@@ -2,12 +2,13 @@
 // Control lists them, the commits of HEAD with their graph, a commit's files, a file's diff.
 // Reads: only status, diff, log and diff-tree run, never through a shell, with
 // GIT_OPTIONAL_LOCKS=0 (status never rewrites the index), fsmonitor off, literal paths after
-// `--`, and no external diff or textconv programs, so a repository's own config cannot make a read
-// run something. Paired servers are out of reach: Orca gives no git state for them.
+// `--`, no external diff or textconv programs, and the filter drivers a repository's own config
+// defines (clean, smudge, process) switched off, so it cannot make a read, or staging, run something. Paired servers are out of reach: Orca gives no git state for them.
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { lstat, open, readlink, realpath, stat } from 'node:fs/promises'
 import type { GitArea, GitBranch, GitBranches, GitWorktree, GitCommit, GitCommitDetail, GitCommitRef, GitDetail, GitDiff, GitDiffSource, GitFileChange, GitStatus, GitSummary, GitWorkingChange } from './protocol'
+import { childEnv } from './child-env'
 
 /** Runs one read-only git command in `cwd`; rejects with git's message when it fails. */
 export type GitRunner = (cwd: string, args: string[], maxBuffer?: number) => Promise<string>
@@ -50,11 +51,13 @@ export function assertGitRead(args: readonly string[]): void {
  * run. Orca's own environment may carry them (started from a hook, a shell inside a repository):
  * the card's workspace decides where git works, nothing else.
  */
-const UNSAFE_ENV = /^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|EXTERNAL_DIFF|DIFF_OPTS|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/
+const UNSAFE_ENV = /^GIT_/
 
 export function gitEnv(base: Record<string, string | undefined>, path: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
-  for (const [name, value] of Object.entries(base)) if (!UNSAFE_ENV.test(name)) env[name] = value
+  // Every GIT_* variable goes (another repository, config, exec path, ssh or askpass programs),
+  // and childEnv drops the loader variables that would put code into git.
+  for (const [name, value] of Object.entries(childEnv(base))) if (!UNSAFE_ENV.test(name)) env[name] = value
   return { ...env, PATH: path, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_LITERAL_PATHSPECS: '1', LC_ALL: 'C' }
 }
 
@@ -67,20 +70,76 @@ export function createGitIndexRunner(): GitRunner {
   return gitRunner(assertIndexCommand)
 }
 
-function gitRunner(check: (args: readonly string[]) => void): GitRunner {
-  // Orca started from the Dock may not have the shell's PATH: git usually lives in one of these.
-  const path = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].filter(Boolean).join(':')
-  return (cwd, args, maxBuffer = 8 * 1024 * 1024) =>
-    new Promise((resolve, reject) => {
-      check(args)
-      const env = gitEnv(process.env, path)
-      // log.showSignature would run gpg on every commit listed and put its output between them.
-      const full = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args]
-      execFile('git', full, { cwd, timeout: 15000, maxBuffer, env, windowsHide: true }, (error, stdout, stderr) => {
-        if (!error) resolve(String(stdout))
-        else reject(new Error(String(stderr || error.message).trim().split('\n')[0] || 'git failed'))
-      })
+/** Git LFS's own commands, as `git lfs install --local` writes them into a repository's config. */
+const LFS_COMMANDS: Record<string, string> = { clean: 'git-lfs clean -- %f', smudge: 'git-lfs smudge -- %f', process: 'git-lfs filter-process' }
+/** Config files the person wrote themselves: ~/.gitconfig and the system one. */
+const OWN_SCOPES = new Set(['global', 'system'])
+
+/**
+ * `-c` flags that switch off the filter drivers a repository brings with it. A driver's clean,
+ * smudge and process commands are programs, run by `git status`, `git diff` and `git add` on any
+ * file whose attributes name it, and --no-ext-diff / --no-textconv do not stop them. A driver set
+ * in the person's own global or system config runs as their own git would run it (Git LFS keeps
+ * working); one set in the repository's config (or anywhere else) is switched off, unless it is
+ * exactly Git LFS. Empty commands and `required=false` make git read the file as it is.
+ * `configOut` is `git config -z --show-scope --get-regexp ^filter\.`.
+ */
+export function filterOverrides(configOut: string): string[] {
+  const parts = configOut.split('\0')
+  const unsafe = new Set<string>()
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const scope = parts[i] ?? ''
+    const entry = parts[i + 1] ?? ''
+    const cut = entry.indexOf('\n')
+    const key = cut === -1 ? entry : entry.slice(0, cut)
+    const value = cut === -1 ? '' : entry.slice(cut + 1)
+    const match = /^filter\.(.+)\.([^.]+)$/.exec(key)
+    if (!match || OWN_SCOPES.has(scope)) continue
+    const [, name, command] = match as unknown as [string, string, string]
+    if (!(command in LFS_COMMANDS)) continue
+    if (name === 'lfs' && value === LFS_COMMANDS[command]) continue
+    unsafe.add(name)
+  }
+  const flags: string[] = []
+  for (const name of unsafe) {
+    // `-c key=value` splits at the first "=": such a name could not be switched off reliably.
+    if (name.includes('=')) throw new Error('A git filter in this repository has an unusual name; Agent Board does not run git here')
+    for (const command of Object.keys(LFS_COMMANDS)) flags.push('-c', `filter.${name}.${command}=`)
+    flags.push('-c', `filter.${name}.required=false`)
+  }
+  return flags
+}
+
+/** Git's system folders before the inherited PATH: a `git` placed earlier in PATH is not the one run. */
+export const GIT_PATH = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', process.env.PATH].filter(Boolean).join(':')
+
+function runGit(cwd: string, args: string[], maxBuffer: number, env: Record<string, string | undefined>): Promise<{ ok: boolean; code: number | null; out: string; err: string }> {
+  return new Promise((resolve) => {
+    execFile('git', args, { cwd, timeout: 15000, maxBuffer, env, windowsHide: true }, (error, stdout, stderr) => {
+      const code = error ? ((error as { code?: unknown }).code as number | null) ?? null : 0
+      resolve({ ok: !error, code: typeof code === 'number' ? code : null, out: String(stdout), err: String(stderr || error?.message || '') })
     })
+  })
+}
+
+function gitRunner(check: (args: readonly string[]) => void): GitRunner {
+  return async (cwd, args, maxBuffer = 8 * 1024 * 1024) => {
+    check(args)
+    const env = gitEnv(process.env, GIT_PATH)
+    // The filter drivers defined right now and where, read just before the command. Reading config
+    // runs nothing; exit 1 means none is defined.
+    const config = await runGit(cwd, ['config', '-z', '--show-scope', '--get-regexp', '^filter\\.'], 1024 * 1024, env)
+    if (!config.ok && config.code !== 1) throw new Error(config.err.trim().split('\n')[0] || 'git config failed')
+    const filters = filterOverrides(config.ok ? config.out : '')
+    // log.showSignature would run gpg on every commit listed and put its output between them.
+    // A submodule's dirt is found by running git inside it, with that submodule's own config (its own
+    // filters): status and diff leave it out, and still show a submodule moved to another commit.
+    const command = args[0] === 'status' || args[0] === 'diff' ? [args[0], '--ignore-submodules=dirty', ...args.slice(1)] : args
+    const full = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...filters, ...command]
+    const answer = await runGit(cwd, full, maxBuffer, env)
+    if (answer.ok) return answer.out
+    throw new Error(answer.err.trim().split('\n')[0] || 'git failed')
+  }
 }
 
 /**

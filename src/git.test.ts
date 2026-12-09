@@ -158,12 +158,13 @@ test('staging runs only add -A, restore --staged and rm --cached, with paths aft
 
 test('git runs where the card says: variables that point it elsewhere or name a program are not inherited', () => {
   const env = gitEnv(
-    { HOME: '/Users/x', GIT_DIR: '/other/.git', GIT_WORK_TREE: '/other', GIT_INDEX_FILE: '/other/index', GIT_EXTERNAL_DIFF: '/bin/evil', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.pager', GIT_CONFIG_VALUE_0: 'evil', GIT_AUTHOR_NAME: 'kept' },
+    { HOME: '/Users/x', GIT_DIR: '/other/.git', GIT_WORK_TREE: '/other', GIT_INDEX_FILE: '/other/index', GIT_EXTERNAL_DIFF: '/bin/evil', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.pager', GIT_CONFIG_VALUE_0: 'evil', GIT_AUTHOR_NAME: 'Ada' },
     '/usr/bin'
   )
   for (const gone of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_EXTERNAL_DIFF', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) assert.equal(env[gone], undefined, gone)
   assert.equal(env.HOME, '/Users/x')
-  assert.equal(env.GIT_AUTHOR_NAME, 'kept')
+  // Every GIT_* variable goes, harmless ones too: the board never commits.
+  assert.equal(env.GIT_AUTHOR_NAME, undefined)
   assert.equal(env.PATH, '/usr/bin')
   assert.equal(env.GIT_OPTIONAL_LOCKS, '0')
   assert.equal(env.GIT_LITERAL_PATHSPECS, '1')
