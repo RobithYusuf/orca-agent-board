@@ -650,7 +650,8 @@ select, input[type="text"] {
 .gx-age { flex: none; margin-left: 4px; font-size: 11px; color: var(--cm-dim); font-variant-numeric: tabular-nums; }
 .gx-refs { display: flex; align-items: center; gap: 4px; flex: none; max-width: 45%; overflow: hidden; }
 .gx-badge {
-  flex: none; max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  /* Two badges share the room: each shrinks to an ellipsis rather than the second being cut off. */
+  flex: 0 1 auto; min-width: 2.5rem; max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 1px 6px; border: 1px solid var(--orca-border); border-radius: 999px;
   font-size: 10px; line-height: 12px; color: var(--cm-dim);
 }

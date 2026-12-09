@@ -109,7 +109,7 @@ const EN = {
   branches: 'Branches and worktrees',
   worktrees: 'Worktrees',
   local: 'Local',
-  remote: 'Remote',
+  remote: 'On server',
   here: 'Here',
   viewing: 'Viewing',
   backToHead: "Back to the workspace's branch",
@@ -174,7 +174,7 @@ const ID: GitText = {
   branches: 'Branch dan worktree',
   worktrees: 'Worktree',
   local: 'Lokal',
-  remote: 'Remote',
+  remote: 'Di server',
   here: 'Di sini',
   viewing: 'Melihat',
   backToHead: 'Kembali ke branch workspace',
@@ -473,9 +473,14 @@ function renderChanges(ui: GitUi, detail: GitDetail, text: GitText): string {
 }
 
 function refBadges(refs: GitCommitRef[]): string {
-  // Tags and the branches at this commit; a remote twin of a local branch adds nothing.
-  const locals = new Set(refs.filter((r) => r.kind === 'head' || r.kind === 'branch').map((r) => r.name))
-  const shown = refs.filter((r) => r.name !== 'HEAD' && !(r.kind === 'remote' && locals.has(r.name.replace(/^[^/]+\//, ''))))
+  // Branches first, the checked-out one leading; a local branch's remote twin (it is pushed) right
+  // after it; then other remote branches, then tags.
+  const shown = refs.filter((r) => r.name !== 'HEAD')
+  const KIND = { head: 0, branch: 1, remote: 2, tag: 3 }
+  const order = [...shown].sort((a, b) => KIND[a.kind] - KIND[b.kind])
+  const twinOf = (r: GitCommitRef) => (r.kind === 'remote' ? order.findIndex((o) => (o.kind === 'head' || o.kind === 'branch') && o.name === r.name.replace(/^[^/]+\//, '')) : -1)
+  const rank = (r: GitCommitRef) => (twinOf(r) === -1 ? order.indexOf(r) : twinOf(r) + 0.5)
+  shown.sort((a, b) => rank(a) - rank(b))
   if (shown.length === 0) return ''
   const rest = shown.slice(2)
   return (

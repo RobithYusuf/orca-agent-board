@@ -490,7 +490,7 @@ test('git preview: a chip on cards on this Mac; a click opens Commits Mini\'s vi
   assert.ok(listed.includes('data-action="git-toggle-branches" aria-pressed="true"'))
   assert.ok(listed.includes('<span class="gx-section-label">Worktree</span><span class="gx-section-count">2</span>'))
   assert.ok(listed.includes('<span class="gx-section-label">Lokal</span><span class="gx-section-count">2</span>'))
-  assert.ok(listed.includes('<span class="gx-section-label">Remote</span><span class="gx-section-count">1</span>'))
+  assert.ok(listed.includes('<span class="gx-section-label">Di server</span><span class="gx-section-count">1</span>'))
   assert.ok(listed.includes('data-action="git-view-branch" data-ref="refs/heads/feat" data-name="feat"'))
   assert.ok(listed.includes('data-action="git-view-branch" data-ref="refs/remotes/origin/main" data-name="origin/main"'))
   assert.ok(!listed.includes('data-ref="refs/heads/main"'), "the workspace's own branch goes back to it, not to a picked view")
@@ -766,4 +766,27 @@ test('an unpushed commit carries a small up arrow and says so in its tip', () =>
   assert.equal(html.split('class="gx-unpushed"').length - 1, 1)
   assert.ok(html.includes('class="gx-unpushed" aria-label="Belum di-push"'))
   assert.ok(html.includes('Belum di-push"') && /data-gx-tip="Local\n[^"]*\nBelum di-push"/.test(html))
+})
+
+test('commit badges: a branch and its pushed twin side by side, two at most, the rest as +N', () => {
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const git = { [a.workspaceKey]: { branch: 'main', head: 'a'.repeat(40), upstream: 'origin/main', ahead: 0, behind: 0, files: 0 } }
+  const open = newGitUi('local|a', a.workspaceKey, 30)
+  open.status = 'ready'
+  const refs = [
+    { name: 'v1.0', kind: 'tag' as const },
+    { name: 'origin/main', kind: 'remote' as const },
+    { name: 'HEAD', kind: 'head' as const },
+    { name: 'main', kind: 'head' as const },
+    { name: 'origin/feat', kind: 'remote' as const }
+  ]
+  open.detail = { summary: git[a.workspaceKey], changes: [], changesTruncated: false, commits: [{ sha: 'a'.repeat(40), short: 'aaaaaaa', subject: 'Work', at: NOW, author: 'Ada', parents: [], refs }], hasMore: false }
+  const html = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(
+    html.includes(
+      '<span class="gx-refs"><span class="gx-badge head" data-gx-tip="main">main</span><span class="gx-badge remote" data-gx-tip="origin/main">origin/main</span><span class="gx-more" data-gx-tip="origin/feat, v1.0">+2</span></span>'
+    )
+  )
 })
