@@ -905,7 +905,7 @@ function columnsView(list: Entry[], state: UiState): string {
 
 function pager(page: number, pages: number): string {
   const step = (to: number, name: 'chevronLeft' | 'chevronRight', text: string) =>
-    `<button type="button" class="icon-btn small" data-action="done-page" data-value="${to}" aria-label="${text}" data-gx-tip="${text}" ${to < 0 || to >= pages ? 'disabled' : ''}>${icon(name)}</button>`
+    `<button type="button" class="icon-btn small" data-action="done-page" data-value="${to}" aria-label="${text}" ${to < 0 || to >= pages ? 'disabled' : ''}>${icon(name)}</button>`
   return `<nav class="pager" aria-label="${esc(T.pageOf(page + 1, pages))}">${step(page - 1, 'chevronLeft', T.prevPage)}<span class="page-no">${page + 1} / ${pages}</span>${step(page + 1, 'chevronRight', T.nextPage)}</nav>`
 }
 

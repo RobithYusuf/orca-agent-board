@@ -453,7 +453,9 @@ select, input[type="text"] {
 /* The pager stays at the bottom of the screen while Done is in view. */
 .col-done .pager { position: sticky; bottom: 0; z-index: 1; padding: 10px 0 6px; background: linear-gradient(to bottom, transparent, var(--orca-background) 40%); }
 .pager .page-no { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
-.pager .icon-btn:disabled { opacity: .35; cursor: default; background: transparent; }
+.pager .icon-btn { width: 22px; height: 22px; border-radius: 50%; color: var(--orca-muted-foreground); }
+.pager .icon-btn:not(:disabled):hover { background: var(--orca-accent); color: var(--orca-foreground); }
+.pager .icon-btn:disabled { opacity: .3; cursor: default; background: transparent; }
 .choice-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 /* A project's own favicon or logo in place of the folder. */
 .repo-icon { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; border-radius: 3px; background: center / contain no-repeat; flex: none; }
