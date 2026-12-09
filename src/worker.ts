@@ -55,9 +55,11 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('board.snapshot', (input) => board.snapshotFor(input ?? {}))
   orca.panels.handle('board.open', ({ cardKey }) => board.open(cardKey))
+  orca.panels.handle('board.startAgent', ({ cardKey }) => board.startAgent(String(cardKey)))
   orca.panels.handle('board.icon', ({ repoKey }) => board.icon(repoKey))
   orca.panels.handle('board.diff', ({ cardKey, path, staged }) => board.diff(String(cardKey), String(path), staged === true))
-  orca.panels.handle('board.git', ({ cardKey, limit }) => board.gitDetail(String(cardKey), typeof limit === 'number' ? limit : undefined))
+  orca.panels.handle('board.git', ({ cardKey, limit, ref }) => board.gitDetail(String(cardKey), typeof limit === 'number' ? limit : undefined, typeof ref === 'string' ? ref : undefined))
+  orca.panels.handle('board.gitBranches', ({ cardKey }) => board.gitBranches(String(cardKey)))
   orca.panels.handle('board.gitCommit', ({ cardKey, sha }) => board.gitCommit(String(cardKey), String(sha)))
   orca.panels.handle('board.gitDiff', ({ cardKey, source }) => board.gitDiff(String(cardKey), source))
   orca.panels.handle('board.gitStage', ({ cardKey, stage, paths, all }) => {

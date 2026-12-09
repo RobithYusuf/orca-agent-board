@@ -2,19 +2,22 @@
 // opt-in sync. Orca-free except for the injected dependencies, so tests run it with fakes.
 import type { HostPoint, HostSystem } from './protocol'
 import { latestReading, readerKeys, type RemoteReading } from './beacon'
-import type { BoardConfig, Card, GitAnswer, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
-import { isChanged, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
+import type { BoardConfig, Card, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
+import { isChanged, readBranches, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
 import { DEFAULT_SYNC } from './protocol'
 import { DEVICE_COLORS, prettyHostName, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
 import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead, listPlugins, pluginLogs } from './cli'
 import type { MacMemory } from './mac-memory'
 import type { StarSource } from './star'
-import { listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
+import { launchAgent, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
 import { linkHost, parseRuns, parseWorkers, type Orchestration } from './runs'
 import { visibleTerminalsOf } from './cli'
 import { texts } from './i18n'
 
 /** Orca's error cut to its first sentence: a notice is one line, not a manual. */
+const AGENT_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', omp: 'OMP', gemini: 'Gemini', opencode: 'OpenCode' }
+const agentLabel = (agent: string) => AGENT_LABELS[agent] ?? agent.charAt(0).toUpperCase() + agent.slice(1)
+
 export function shortError(message: string | undefined): string | undefined {
   if (!message) return undefined
   const first = message.split(/(?<=[.!?])\s/)[0] ?? message
@@ -834,6 +837,36 @@ export function createBoard(deps: BoardDeps) {
     return moved === false ? { ok: false, message: t.notShown(label) } : { ok: true, message: t.openedPaired(label) }
   }
 
+  const starting = new Set<string>()
+
+  /**
+   * A session whose terminal is gone: a new agent of the same kind in the same workspace, shown in
+   * Orca as its new agent tab would be. No prompt: nothing is typed into it, and the old
+   * conversation does not continue (Orca does not give its agent's own session id).
+   */
+  async function startAgent(cardKey: string): Promise<{ ok: boolean; message?: string }> {
+    const t = texts(config?.language)
+    const host = orderedHosts().find((h) => h.read?.cards.some((c) => c.key === cardKey))
+    const card = host?.read?.cards.find((c) => c.key === cardKey)
+    if (!host || !card) return { ok: false, message: t.startFailed }
+    if (card.canOpen || card.chat || card.bot) return { ok: false, message: t.startFailed }
+    if (host.state === 'offline') return { ok: false, message: t.deviceOffline }
+    const selector = host.read?.selectors[card.workspaceKey]
+    if (!selector || !/^[a-z0-9][a-z0-9_-]*$/i.test(card.agent) || card.agent === 'agent') return { ok: false, message: t.startFailed }
+    if (starting.has(card.workspaceKey)) return { ok: true }
+    starting.add(card.workspaceKey)
+    try {
+      const answer = await launchAgent(run, card.agent, selector, host.environment)
+      if (!answer.ok) return { ok: false, message: shortError(answer.error?.message) ?? t.startFailed }
+      host.dirty = true
+      void refreshHost(host).then(publish, () => undefined)
+      const label = hostInfos(config ?? normalizeConfig(null)).find((h) => h.key === host.key)?.label ?? host.name
+      return { ok: true, message: t.agentStarted(agentLabel(card.agent), placeOf(card), host.environment ? label : null) }
+    } finally {
+      starting.delete(card.workspaceKey)
+    }
+  }
+
   /** "Bots › Lead": where a session sits in Orca's sidebar. */
   function placeOf(card: Card): string {
     return [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ')
@@ -877,9 +910,9 @@ export function createBoard(deps: BoardDeps) {
     }
   }
 
-  /** The preview under a card: changes and commits. Its numbers also refresh the chip at once. */
-  async function gitDetail(cardKey: string, limit?: number): Promise<GitAnswer<GitDetail>> {
-    const answer = await gitAnswer(cardKey, (cwd, git, files) => readDetail(git, files, cwd, limit))
+  /** The preview under a card: changes, and commits of HEAD or of `ref`. Its numbers also refresh the chip at once. */
+  async function gitDetail(cardKey: string, limit?: number, ref?: string): Promise<GitAnswer<GitDetail>> {
+    const answer = await gitAnswer(cardKey, (cwd, git, files) => readDetail(git, files, cwd, limit, ref))
     const place = gitPlace(cardKey)
     if (answer.ok && !('message' in place)) {
       const key = place.card.workspaceKey
@@ -891,6 +924,8 @@ export function createBoard(deps: BoardDeps) {
     return answer
   }
 
+  /** The branch list of the preview: branches and worktrees, only read. */
+  const gitBranches = (cardKey: string): Promise<GitAnswer<GitBranches>> => gitAnswer(cardKey, (cwd, git) => readBranches(git, cwd))
   const gitCommit = (cardKey: string, sha: string): Promise<GitAnswer<GitCommitDetail>> => gitAnswer(cardKey, (cwd, git) => readCommit(git, cwd, sha))
   const gitDiff = (cardKey: string, source: GitDiffSource): Promise<GitAnswer<GitDiff>> => gitAnswer(cardKey, (cwd, git, files) => readDiff(git, files, cwd, source))
 
@@ -979,8 +1014,10 @@ export function createBoard(deps: BoardDeps) {
     tick,
     snapshotFor,
     open,
+    startAgent,
     diff,
     gitDetail,
+    gitBranches,
     gitCommit,
     gitDiff,
     gitStage,

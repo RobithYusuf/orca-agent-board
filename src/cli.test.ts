@@ -20,6 +20,11 @@ test('only reading, switching and setting a board status are allowed', () => {
   assert.throws(() => assertAllowed(['worktree', 'rm', '--worktree', 'x']))
   assert.throws(() => assertAllowed(['worktree', 'set', '--worktree', 'x', '--comment', 'hi']))
   assert.throws(() => assertAllowed(['worktree', 'set', '--worktree', 'x', '--display-name', 'y']))
+  // A new agent in a workspace, never with a prompt or another option.
+  assertAllowed(['agent', 'launch', '--agent', 'claude', '--worktree', 'identity:x', '--focus', '--environment', 'env-1'])
+  assert.throws(() => assertAllowed(['agent', 'launch', '--agent', 'claude', '--worktree', 'x', '--prompt', 'hi']))
+  assert.throws(() => assertAllowed(['agent', 'launch', '--agent', 'claude', '--model', 'm']))
+  assert.throws(() => assertAllowed(['agent', 'send', '--id', 'x', '--text', 'hi']))
 })
 
 test('the real runner refuses a disallowed command without starting a process', async () => {

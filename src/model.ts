@@ -225,6 +225,8 @@ export function readHost(hostKey: string, result: unknown, now: number, waits: R
         lastActiveAt: active,
         stateSince: wait?.since || num(agent.stateStartedAt),
         canOpen: Boolean(terminal),
+        ...(terminal ? { terminal } : {}),
+        ...(str(agent.orcaSessionId) || chat ? { sessionId: str(agent.orcaSessionId) || address.slice('orca_session_id:'.length) } : {}),
         ...(chat ? { chat: true } : {}),
         ...(str(w.bot) ? { bot: str(w.bot) } : {}),
         subagents: 0,

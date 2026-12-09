@@ -94,6 +94,10 @@ export interface Card {
   lastActiveAt: number
   stateSince: number
   canOpen: boolean
+  /** Its terminal handle (`term_…`), for `orca terminal read/send`; none for a chat. */
+  terminal?: string
+  /** Orca's session id of this agent. */
+  sessionId?: string
   /** An Orca chat (no terminal): the board can't open it, Orca's sidebar can. */
   chat?: boolean
   /** The Orca Bot this session belongs to, if any (bots run as chats). */
@@ -225,6 +229,47 @@ export interface GitDetail {
   hasMore: boolean
 }
 
+/** A local or remote branch, for the branch list of the preview. */
+export interface GitBranch {
+  /** `refs/heads/…` or `refs/remotes/…`. */
+  ref: string
+  name: string
+  remote: boolean
+  /** The branch the workspace is on. */
+  current: boolean
+  /** The branch it tracks (`origin/main`), and how far apart they are; `gone` when that was deleted. */
+  upstream?: string
+  ahead?: number
+  behind?: number
+  gone?: boolean
+  /** Its last commit: when (ms) and what it says. */
+  at?: number
+  subject?: string
+  /** Checked out in this other worktree (its folder). */
+  worktree?: string
+}
+
+/** A working tree of the repository, from `git worktree list`. */
+export interface GitWorktree {
+  path: string
+  /** `refs/heads/…`, or null when detached. */
+  branch: string | null
+  head: string | null
+  /** The card's own workspace. */
+  current: boolean
+  bare: boolean
+  locked: boolean
+  /** Its folder is gone. */
+  prunable: boolean
+}
+
+export interface GitBranches {
+  branches: GitBranch[]
+  worktrees: GitWorktree[]
+  /** More branches than the list holds. */
+  truncated: boolean
+}
+
 export interface GitCommitDetail {
   sha: string
   author: string
@@ -312,9 +357,11 @@ declare module 'orca' {
     'board.snapshot': { input: { watch?: boolean; fresh?: boolean; devices?: boolean }; output: Snapshot }
     /** Shows the card's terminal in Orca. */
     'board.open': { input: { cardKey: string }; output: { ok: boolean; message?: string } }
+    'board.startAgent': { input: { cardKey: string }; output: { ok: boolean; message?: string } }
     'board.icon': { input: { repoKey: string }; output: { src: string } | null }
     /** The git preview of a card's workspace (this Mac only): changes and the first `limit` commits. */
-    'board.git': { input: { cardKey: string; limit?: number }; output: GitAnswer<GitDetail> }
+    'board.git': { input: { cardKey: string; limit?: number; ref?: string }; output: GitAnswer<GitDetail> }
+    'board.gitBranches': { input: { cardKey: string }; output: GitAnswer<GitBranches> }
     'board.gitCommit': { input: { cardKey: string; sha: string }; output: GitAnswer<GitCommitDetail> }
     'board.gitDiff': { input: { cardKey: string; source: GitDiffSource }; output: GitAnswer<GitDiff> }
     /** Stages or unstages files (or all), as Source Control's + and −; the answer is the preview after. */

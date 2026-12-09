@@ -45,7 +45,7 @@ orca plugin install RobithYusuf/orca-agent-board
 ```
 
 > [!NOTE]
-> Agent Board is read-only towards agents: it never sends them text and never closes a session. Besides its own settings and log, the only things it changes are the git index when you press `+` or `−`, and Orca's Workspace board if you turn the sync on.
+> Agent Board is read-only towards agents: it never sends them text and never closes a session. Besides its own settings and log, the only things it changes are the git index when you press `+` or `−`, Orca's Workspace board if you turn the sync on, and a new agent tab when you press **Open a new agent here** on a session that has ended.
 
 ## What it shows
 
@@ -76,12 +76,13 @@ The session you are looking at in Orca has a green outline. A desktop notificati
 ## Usage
 
 1. **Open it.** Pick Agent Board in Orca's right sidebar. Widen the sidebar and Needs you, Running and No update sit side by side, with Done below them as one-line rows; for a full tab, choose **Agent Board (wide view)** from the tab bar's `+` menu.
-2. **Jump to a session.** Click a card. For a session on a paired server, Orca picks the window: that server's own Orca window when one is open there, otherwise this one.
-3. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
-4. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to pick a project, hide projects or hide Orca Bots and chats.
-5. **Check your machines.** The **Devices** icon (laptop) lists every device on one line: CPU, RAM and a health mark. Click one for its charts and details, untick it to hide its cards; the pin keeps the list open.
-6. **Change the view.** The two icons in the middle switch between the **kanban** and the **agent tree**; in kanban, the grid icon beside them opens **View** (by status or by project, per session or per workspace).
-7. **Settings** (gear): device names and colors, language (English or Indonesian), notifications, the git preview, and the optional sync.
+2. **Jump to a session.** Click a card. For a session on a paired server, Orca picks the window: that server's own Orca window when one is open there, otherwise this one. A session whose terminal has closed offers **Open a new agent here**: a new agent of the same kind in the same workspace. It starts a fresh conversation; the old one does not continue.
+3. **Hand a session to another agent.** Point at a card and press the copy icon under its arrow. Four lines go on the clipboard: the session, where it runs, its terminal and session id, and the `orca terminal read|send` command that reaches it. Paste them in an orchestrator's chat.
+4. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
+5. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to pick a project, hide projects or hide Orca Bots and chats.
+6. **Check your machines.** The **Devices** icon (laptop) lists every device on one line: CPU, RAM and a health mark. Click one for its charts and details, untick it to hide its cards; the pin keeps the list open.
+7. **Change the view.** The two icons in the middle switch between the **kanban** and the **agent tree**; in kanban, the grid icon beside them opens **View** (by status or by project, per session or per workspace).
+8. **Settings** (gear): device names and colors, language (English or Indonesian), notifications, the git preview, and the optional sync.
 
 The quiet **Star on GitHub** at the foot of the board stars this repository with your GitHub CLI (`gh`) when you have it, or opens this page.
 
@@ -98,6 +99,7 @@ For sessions on this Mac, the `±N` chip opens the workspace's git state under t
 - **Staged changes**, **Changes** and untracked files, each with lines added and removed.
 - **Commits** of the branch with their graph, branch and tag labels, and age. More load as you scroll.
 - Click a commit for its author, date, full message and the files it changed.
+- The branch icon lists local and remote branches and worktrees. Click one to read its commits; nothing is checked out, and the workspace stays on its branch.
 - `+` and `−` stage and unstage a file or a whole section. They change the index only: no commit, no checkout, and no file is touched.
 
 The chip refreshes by itself every 15 seconds for active cards and every minute for finished ones, only while the panel is open.
@@ -209,8 +211,9 @@ Agent Board is a trusted-worker plugin: its worker is a Node process on your mac
 | Reads | Memory in use on a Mac it runs on | `/usr/bin/vm_stat` |
 | Writes | Its own reading: time, cores, CPU busy and memory counts, every 5 seconds. Numbers only: no names, paths or sessions | One line in its own plugin log, which Orca keeps short |
 | Reads | The reading a paired server's own Agent Board or Fleet Monitor wrote | `orca plugin list`, `orca plugin logs`, each with `--environment` |
-| Reads | Git state of workspaces on this Mac | `git status`, `diff`, `log`, `diff-tree`, and untracked files inside the workspace |
+| Reads | Git state of workspaces on this Mac | `git status`, `diff`, `log`, `diff-tree`, `for-each-ref`, `worktree list`, and untracked files inside the workspace |
 | On a click | Show a session, open a diff tab | `orca terminal switch`, `orca file diff` |
+| On a click | A new agent in the workspace of a session that has ended | `orca agent launch --agent <its kind> --worktree <its workspace> --focus`, never with a prompt |
 | On a click | Stage or unstage | `git add -A -- <paths>`, `git restore --staged -- <paths>`, `git rm --cached -r -q -- <paths>` |
 | Opt-in | Workspace board status | `orca worktree set --workspace-status` |
 | On a click | Star on GitHub | `gh api --method PUT /user/starred/RobithYusuf/orca-agent-board` |
@@ -264,7 +267,7 @@ The worker lives in `src/` (`worker.ts` wires it up, `board.ts` holds the state,
 
 ## Ringkasan (Bahasa Indonesia)
 
-Agent Board menampilkan semua sesi agent di Orca sebagai papan kanban: Mac ini dan setiap server Orca yang dipasangkan, dengan label perangkat di tiap kartu. Kolomnya mengikuti status agent (Perlu kamu, Sedang jalan, Tanpa update, Selesai). Ada pratinjau git di bawah kartu (perubahan, commit, diff, stage), mode pohon agent, tampilan lebar, CPU, RAM dan kesehatan tiap perangkat (angka terukur, bukan perkiraan), filter, notifikasi, dan sinkron ke Workspace board Orca (mati secara bawaan). Plugin tidak pernah mengirim pesan ke agent atau menutup sesi. Bahasa antarmuka bisa diganti ke Indonesia di Settings.
+Agent Board menampilkan semua sesi agent di Orca sebagai papan kanban: Mac ini dan setiap server Orca yang dipasangkan, dengan label perangkat di tiap kartu. Kolomnya mengikuti status agent (Perlu kamu, Sedang jalan, Tanpa update, Selesai). Ada pratinjau git di bawah kartu (perubahan, commit, diff, stage), mode pohon agent, tampilan lebar, CPU, RAM dan kesehatan tiap perangkat (angka terukur, bukan perkiraan), filter, notifikasi, dan sinkron ke Workspace board Orca (mati secara bawaan). Ikon salin di kartu menyalin empat baris (sesi, tempatnya, terminal dan id sesi, serta perintah `orca terminal read|send`) untuk ditempel di chat orchestrator. Sesi yang terminalnya sudah tertutup menawarkan **Buka agent baru di sini**: agent baru dengan jenis yang sama di workspace yang sama, dengan percakapan baru. Daftar branch dan worktree di pratinjau git hanya untuk melihat commit, tanpa checkout. Plugin tidak pernah mengirim pesan ke agent atau menutup sesi. Bahasa antarmuka bisa diganti ke Indonesia di Settings.
 
 ## Licence
 

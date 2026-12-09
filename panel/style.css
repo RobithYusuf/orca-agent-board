@@ -124,6 +124,8 @@ select, input[type="text"] {
   padding: 6px 8px; margin: 0 0 8px; border-radius: calc(var(--radius) - 2px);
   background: var(--orca-muted); font-size: 11.5px;
 }
+.notice-text { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.notice-action { flex: none; }
 .notice.warn { background: color-mix(in srgb, var(--status-needs) 14%, var(--orca-card)); }
 
 /* ---- kanban ---- */
@@ -178,7 +180,7 @@ select, input[type="text"] {
   .col-done .card.is-compact .meta-text { grid-column: 6; }
   .col-done .card.is-compact .device { grid-column: 7; margin-left: 0; min-width: 0; overflow: hidden; white-space: nowrap; }
   .col-done .card.is-compact .ago, .col-done .card.is-compact .open-note { grid-column: 8; justify-self: end; }
-  .col-done .card.is-compact .expand { top: 2px; }
+  .col-done .card.is-compact .expand, .col-done .card.is-compact .copy-ref { top: 2px; }
 }
 /* Wider still, Done reads top to bottom in two columns, then three: the panel reads the number
    here and draws that many (`.done-col`). A row needs about 740px to keep its title readable. */
@@ -281,6 +283,20 @@ select, input[type="text"] {
 .card:hover .expand, .expand:focus-visible, .expand[aria-expanded="true"] { opacity: 1; }
 .expand:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .expand .icon { width: 13px; height: 13px; }
+/* Copy for a chat: under the chevron, in the card's right-hand strip, so it covers nothing. */
+.copy-ref {
+  position: absolute; top: 30px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px;
+  border: 0; border-radius: calc(var(--radius) - 3px); background: transparent; color: var(--orca-muted-foreground);
+  opacity: 0; pointer-events: none;
+}
+.card:hover .copy-ref, .copy-ref:focus-visible, .copy-ref.is-copied { opacity: 1; pointer-events: auto; }
+.copy-ref:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.copy-ref.is-copied { color: var(--status-done); }
+.copy-ref .icon { width: 13px; height: 13px; }
+/* A finished card is too short for a second icon there: the button takes the time's place while shown. */
+.card.is-compact .copy-ref { top: 5px; right: 28px; }
+.card.is-compact:hover .card-top .ago, .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .card-top .ago,
+.col-done .card.is-compact:hover .ago, .col-done .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .ago { visibility: hidden; }
 
 .details { padding: 0 9px 9px; display: grid; gap: 8px; border-top: 1px solid var(--orca-border); padding-top: 8px; margin: 0 0 0; }
 .detail-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--orca-muted-foreground); margin-bottom: 2px; }
@@ -696,6 +712,24 @@ select, input[type="text"] {
 
 /* States */
 .gx-note { padding: 4px 12px; font-size: 11px; color: var(--cm-dim); }
+
+/* Branches and worktrees, behind the branch icon (Commits Mini's list). Only read. */
+.gx-branches {
+  max-height: min(32vh, 280px); overflow: auto; padding-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--orca-border) 60%, transparent);
+}
+.gx-section.tight { padding-top: 6px; }
+.gx-branch-row { padding-left: 20px; gap: 6px; }
+.gx-branch-row.current { background: var(--orca-accent); }
+.gx-branch-row[disabled] { cursor: default; }
+.gx-branch-row.gone { opacity: 0.55; }
+.gx-muted { color: var(--cm-dim); }
+.gx-branch-name { flex: 0 1 auto; max-width: 62%; color: var(--orca-foreground); font-size: 12px; }
+.gx-branch-row.current .gx-branch-name { font-weight: 600; }
+.gx-branch-sub { flex: 1 1 0; font-size: 11px; color: var(--cm-dim); }
+.gx-wt-mark { flex: none; display: inline-flex; color: var(--cm-dim); }
+.gx-where.picked, .gx-where.picked > .gx-trunc:first-of-type { color: var(--cm-graph-ref); }
+.gx-icon-btn.tiny { width: 16px; height: 16px; }
 .gx-note.error { color: var(--orca-destructive); }
 .gx-more-loading { min-height: 24px; }
 .gx-empty { padding: 20px 16px; text-align: center; color: var(--cm-dim); font-size: 11px; }

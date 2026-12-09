@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { assertGitRead, assertIndexCommand, gitEnv, stagePaths, unstagePaths, isRepoPath, parseDecorations, parseLog, parseNameStatus, parseNumstat, parseStatus, readCommit, readDetail, readDiff, readSummary, truncateDiff, type GitFiles, type GitRunner } from './git'
+import { assertGitRead, assertIndexCommand, gitEnv, isBranchRef, parseRefs, parseWorktrees, readBranches, stagePaths, unstagePaths, isRepoPath, parseDecorations, parseLog, parseNameStatus, parseNumstat, parseStatus, readCommit, readDetail, readDiff, readSummary, truncateDiff, type GitFiles, type GitRunner } from './git'
 
 const SHA1 = 'a'.repeat(40)
 const SHA2 = 'b'.repeat(40)
@@ -191,4 +191,62 @@ test('numstat: a path may hold tabs and line breaks', () => {
   assert.deepEqual(counts.get('bin'), { added: null, removed: null })
   assert.deepEqual(counts.get('new\nname'), { added: 2, removed: 0 })
   assert.equal(counts.size, 3)
+})
+
+test('branches and worktrees, as Commits Mini lists them: read only, nothing checked out', async () => {
+  const US = '\x1f'
+  const refs = [
+    ['refs/heads/main', 'main', '*', '', 'origin/main', 'ahead 2, behind 1', '1700000000', 'Last on main', '/work/repo'],
+    ['refs/heads/feat', 'feat', ' ', '', 'origin/feat', 'gone', '1690000000', 'Feature', '/work/repo-feat'],
+    ['refs/remotes/origin/HEAD', 'origin', ' ', 'refs/remotes/origin/main', '', '', '1700000000', '', ''],
+    ['refs/remotes/origin/main', 'origin/main', ' ', '', '', '', '1699999999', 'Remote main', ''],
+    ['refs/tags/v1', 'v1', ' ', '', '', '', '1', '', '']
+  ]
+    .map((r) => r.join(US))
+    .join('\n')
+  assert.deepEqual(parseRefs(refs, '/work/repo/'), [
+    { ref: 'refs/heads/main', name: 'main', remote: false, current: true, upstream: 'origin/main', ahead: 2, behind: 1, at: 1700000000000, subject: 'Last on main' },
+    { ref: 'refs/heads/feat', name: 'feat', remote: false, current: false, upstream: 'origin/feat', gone: true, at: 1690000000000, subject: 'Feature', worktree: '/work/repo-feat' },
+    { ref: 'refs/remotes/origin/main', name: 'origin/main', remote: true, current: false, at: 1699999999000, subject: 'Remote main' }
+  ])
+  const trees = parseWorktrees(
+    ['worktree /work/repo', `HEAD ${SHA1}`, 'branch refs/heads/main', '', 'worktree /work/repo-feat', `HEAD ${SHA2}`, 'detached', 'locked', '', 'worktree /work/old', `HEAD ${SHA2}`, 'branch refs/heads/old', 'prunable gitdir file points to non-existent location', ''].join('\n'),
+    '/work/repo'
+  )
+  assert.deepEqual(
+    trees.map((t) => [t.path, t.branch, t.head, t.current, t.locked, t.prunable]),
+    [
+      ['/work/repo', 'refs/heads/main', SHA1, true, false, false],
+      ['/work/repo-feat', null, SHA2, false, true, false],
+      ['/work/old', 'refs/heads/old', SHA2, false, false, true]
+    ]
+  )
+
+  const git = fakeGit({ 'for-each-ref': refs, worktree: `worktree /work/repo\nHEAD ${SHA1}\nbranch refs/heads/main\n` })
+  const listed = await readBranches(git, '/work/repo')
+  assert.equal(listed.branches.length, 3)
+  assert.equal(listed.worktrees.length, 1)
+  assert.equal(listed.truncated, false)
+  assert.deepEqual(git.calls.map((c) => c[0]), ['for-each-ref', 'worktree'])
+  assert.deepEqual(git.calls[1], ['worktree', 'list', '--porcelain'])
+
+  // Only `git worktree list` runs; adding, moving or removing one is refused.
+  for (const sub of ['add', 'remove', 'move', 'prune', 'lock', 'repair']) assert.throws(() => assertGitRead(['worktree', sub, 'x']))
+  assert.throws(() => assertGitRead(['checkout', 'main']))
+  assert.throws(() => assertGitRead(['switch', 'main']))
+})
+
+test("another branch's commits: only a full branch name or a commit is read, never an option or a range", async () => {
+  const git = fakeGit({ status: [`# branch.oid ${SHA1}`, '# branch.head main', ''].join('\0'), log: `${SHA2}\x1fb\x1fOn feat\x1f1\x1fR\x1f\x1f\x1e` })
+  const detail = await readDetail(git, noFiles, '/w', 30, 'refs/heads/feat')
+  assert.deepEqual(detail.commits.map((c) => c.subject), ['On feat'])
+  const log = git.calls.find((c) => c[0] === 'log')!
+  assert.deepEqual(log.slice(-2), ['refs/heads/feat', '--'])
+  assert.equal(detail.summary.branch, 'main', 'the workspace stays on its branch')
+  await readDetail(git, noFiles, '/w', 30, SHA2)
+  for (const bad of ['--output=x', 'main', 'refs/heads/a..b', 'refs/heads/a~1', 'refs/tags/v1', 'refs/heads/x.lock', 'HEAD@{1}']) {
+    assert.equal(isBranchRef(bad), false, bad)
+    await assert.rejects(() => readDetail(git, noFiles, '/w', 30, bad), /not a branch/)
+  }
+  assert.equal(isBranchRef('refs/remotes/origin/feat/v1.6.0-monitoring'), true)
 })

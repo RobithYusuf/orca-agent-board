@@ -2,6 +2,7 @@
 import type { BoardConfig, GitDiffSource, GitSummary, Snapshot } from '../src/protocol'
 import { newGitUi, type GitUi } from './git-view'
 import { installTips } from './gx-tips'
+import { texts } from '../src/i18n'
 import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type UiState, REPO_URL, normalizePrefs, devicesOpen } from './view'
 
 const PREFS_KEY = 'ui'
@@ -296,6 +297,8 @@ async function onAction(el: HTMLElement): Promise<void> {
         const card = state.snapshot?.cards.find((c) => c.key === el.dataset.card)
         const place = card ? [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ') : ''
         state.notice = card?.bot ? t.botNoOpen(card.bot) : card?.chat ? t.chatNoOpen(place) : t.noTerminal
+        // An ended session: the notice offers a new agent in its workspace; nothing starts on the click itself.
+        state.offer = card && !card.bot && !card.chat ? { card: card.key, text: state.notice } : null
         paint()
         return
       }
@@ -325,22 +328,25 @@ async function onAction(el: HTMLElement): Promise<void> {
       break
     case 'copy-text': {
       const text = el.dataset.text ?? ''
-      void navigator.clipboard
-        .writeText(text)
-        .then(() => {
-          state.copied = text
+      void copyText(text).then((ok) => {
+        if (!ok) {
+          // A short command can still be copied by hand from the notice; a long text only says it failed.
+          state.notice = text.length <= 200 ? text : texts(state.snapshot?.config.language).copyFailed
           paint()
-          setTimeout(() => {
-            if (state.copied === text) {
-              state.copied = null
-              paint()
-            }
-          }, 1600)
-        })
-        .catch(() => {
-          state.notice = text
+          return
+        }
+        state.copied = text
+        // A session copied for a chat says what went on the clipboard, for a few seconds.
+        const label = el.dataset.label
+        const note = label ? texts(state.snapshot?.config.language).copiedSession(label) : null
+        if (note) state.notice = note
+        paint()
+        setTimeout(() => {
+          if (state.copied === text) state.copied = null
+          if (note && state.notice === note) state.notice = null
           paint()
-        })
+        }, note ? 5000 : 1600)
+      })
       return
     }
     case 'device-details': {
@@ -359,6 +365,31 @@ async function onAction(el: HTMLElement): Promise<void> {
       state.git = null
       paint()
       return
+    case 'git-toggle-branches': {
+      const ui = state.git
+      if (!ui) return
+      if (ui.branchList) ui.branchList = null
+      else void loadBranches(ui)
+      paint()
+      return
+    }
+    case 'git-view-branch':
+    case 'git-view-head': {
+      const ui = state.git
+      const ref = el.dataset.ref
+      if (!ui) return
+      // Only what the preview shows changes: nothing is checked out.
+      ui.viewRef = action === 'git-view-branch' && ref ? { ref, name: el.dataset.name || ref } : null
+      ui.branchList = null
+      ui.expanded.clear()
+      ui.details.clear()
+      ui.fullMessages.clear()
+      ui.limit = GIT_PAGE
+      ui.detail = ui.detail ? { ...ui.detail, commits: [], hasMore: false } : null
+      gitListTop = 0
+      void loadGit(ui)
+      return
+    }
     case 'git-wrap':
       state.prefs = { ...state.prefs, diffWrap: state.prefs.diffWrap === false }
       savePrefs()
@@ -506,6 +537,23 @@ async function onAction(el: HTMLElement): Promise<void> {
       state.settings = false
       state.colorPicker = null
       break
+    case 'start-agent': {
+      const cardKey = el.dataset.card ?? ''
+      if (!cardKey || state.startingAgent) return
+      state.startingAgent = cardKey
+      paint()
+      try {
+        const result = await orca.plugin.request('board.startAgent', { cardKey }, { timeoutMs: 60000 })
+        state.notice = result.message ?? (result.ok ? null : words(state).startFailed)
+      } catch (error) {
+        state.notice = `${words(state).startFailed} ${(error as Error).message}`
+      } finally {
+        state.startingAgent = null
+        state.offer = null
+        paint()
+      }
+      return
+    }
     case 'dismiss-notice':
       state.notice = null
       break
@@ -722,6 +770,34 @@ root.addEventListener('click', (event) => {
   if (el && root.contains(el)) void onAction(el)
   else if (closed) paint()
 })
+/**
+ * Puts text on the clipboard. Orca's panel frame may refuse the Clipboard API; the older copy
+ * command, run inside the same click, still works there.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none'
+    const before = document.activeElement as HTMLElement | null
+    document.body.append(area)
+    area.select()
+    let ok = false
+    try {
+      ok = document.execCommand('copy')
+    } catch {
+      ok = false
+    }
+    area.remove()
+    before?.focus?.({ preventScroll: true })
+    return ok
+  }
+}
+
 root.addEventListener('change', (event) => {
   const el = event.target as HTMLInputElement | HTMLSelectElement
   if (el?.dataset?.action) void onChange(el)
@@ -787,6 +863,8 @@ const GIT_PAGE = 30
 const GIT_MAX = 500
 const GIT_POLL_MS = 8000
 let gitBusy = false
+/** A read asked for while another runs (another branch picked): it runs right after. */
+let gitAgain = false
 let gitDiffGen = 0
 
 const gitSig = (s: GitSummary | null | undefined): string => (s ? [s.head, s.branch, s.upstream, s.files, s.ahead, s.behind].join('|') : '')
@@ -820,8 +898,12 @@ function syncGit(snapshot: Snapshot): void {
 }
 
 async function loadGit(ui: GitUi, options: { limit?: number; silent?: boolean } = {}): Promise<void> {
-  if (gitBusy) return
+  if (gitBusy) {
+    if (!options.silent) gitAgain = true
+    return
+  }
   gitBusy = true
+  const ref = ui.viewRef?.ref
   const limit = options.limit ?? ui.limit
   const before = JSON.stringify([ui.status, ui.message, ui.detail])
   if (!options.silent) {
@@ -830,8 +912,9 @@ async function loadGit(ui: GitUi, options: { limit?: number; silent?: boolean } 
   }
   const first = !ui.detail
   try {
-    const answer = await orca.plugin.request('board.git', { cardKey: ui.card, limit }, { timeoutMs: 30000 })
-    if (state.git !== ui) return
+    const answer = await orca.plugin.request('board.git', { cardKey: ui.card, limit, ...(ref ? { ref } : {}) }, { timeoutMs: 30000 })
+    // Closed, or another branch picked meanwhile: that one is read next.
+    if (state.git !== ui || ui.viewRef?.ref !== ref) return
     if (answer.ok) {
       if (first) requestAnimationFrame(revealGit)
       ui.detail = answer.value
@@ -853,7 +936,25 @@ async function loadGit(ui: GitUi, options: { limit?: number; silent?: boolean } 
       ui.loadingMore = false
       if (!options.silent || wasMore || JSON.stringify([ui.status, ui.message, ui.detail]) !== before) paint()
     }
+    const again = gitAgain || (state.git === ui && ui.viewRef?.ref !== ref)
+    gitAgain = false
+    if (again && state.git) void loadGit(state.git)
   }
+}
+
+/** The branch list behind the branch icon: branches and worktrees, only read. */
+async function loadBranches(ui: GitUi): Promise<void> {
+  const list: NonNullable<GitUi['branchList']> = { status: 'loading', ...(ui.branchList?.value ? { value: ui.branchList.value } : {}) }
+  ui.branchList = list
+  try {
+    const answer = await orca.plugin.request('board.gitBranches', { cardKey: ui.card }, { timeoutMs: 30000 })
+    if (state.git !== ui || ui.branchList !== list) return
+    ui.branchList = answer.ok ? { status: 'ready', value: answer.value } : { status: 'error', message: answer.message }
+  } catch (error) {
+    if (state.git !== ui || ui.branchList !== list) return
+    ui.branchList = { status: 'error', message: (error as Error).message }
+  }
+  paint()
 }
 
 async function loadCommit(ui: GitUi, sha: string): Promise<void> {

@@ -3,7 +3,7 @@
 // message and files, a file opens its diff in place of the lists. Pure: `app.ts` keeps the state
 // and turns clicks on `data-action` elements into requests. Classes start with `gx-` so the
 // board's own styles never reach in.
-import type { GitArea, GitCommit, GitCommitDetail, GitCommitRef, GitDetail, GitDiff, GitDiffSource, GitFileChange, GitStatus, GitWorkingChange } from '../src/protocol'
+import type { GitArea, GitBranch, GitBranches, GitWorktree, GitCommit, GitCommitDetail, GitCommitRef, GitDetail, GitDiff, GitDiffSource, GitFileChange, GitStatus, GitWorkingChange } from '../src/protocol'
 import { continuationSvg, graphFit, graphSvg, layoutGraph, LANE_WIDTH, type GraphRow } from './git-graph'
 
 export type CommitDetailState = { status: 'loading' } | { status: 'ready'; detail: GitCommitDetail } | { status: 'error'; message: string }
@@ -29,6 +29,10 @@ export interface GitUi {
   stageError: { action: 'stage' | 'unstage'; message: string } | null
   diff: { source: GitDiffSource; status: 'loading' | 'ready' | 'error'; diff?: GitDiff; message?: string } | null
   tabError: string | null
+  /** The branch list behind the branch icon; null while it is closed. */
+  branchList: { status: 'loading' | 'ready' | 'error'; value?: GitBranches; message?: string } | null
+  /** A branch (or a detached worktree's commit) whose commits are shown instead of HEAD's. Only read. */
+  viewRef: { ref: string; name: string } | null
 }
 
 export function newGitUi(card: string, workspaceKey: string, limit: number): GitUi {
@@ -48,7 +52,9 @@ export function newGitUi(card: string, workspaceKey: string, limit: number): Git
     staging: false,
     stageError: null,
     diff: null,
-    tabError: null
+    tabError: null,
+    branchList: null,
+    viewRef: null
   }
 }
 
@@ -99,6 +105,21 @@ const EN = {
   copiedFrom: (path: string) => `Copied from ${path}`,
   linesAdded: (count: number) => `${count} added`,
   linesRemoved: (count: number) => `${count} removed`,
+  branches: 'Branches and worktrees',
+  worktrees: 'Worktrees',
+  local: 'Local',
+  remote: 'Remote',
+  here: 'Here',
+  viewing: 'Viewing',
+  backToHead: "Back to the workspace's branch",
+  noBranches: 'No branches',
+  branchesTruncated: 'Only the newest 300 branches are listed.',
+  detachedAt: (sha: string) => `Detached at ${sha}`,
+  checkedOutIn: (path: string) => `Checked out in ${path}`,
+  upstreamGone: (upstream: string) => `${upstream} was deleted`,
+  worktreeGone: 'Its folder is gone',
+  worktreeLocked: 'Locked',
+  previewOnly: 'Shows its history; nothing is checked out',
   status: { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed', U: 'Unmerged', X: 'Unknown' } as Record<GitStatus, string>
 }
 
@@ -148,6 +169,21 @@ const ID: GitText = {
   copiedFrom: (path) => `Disalin dari ${path}`,
   linesAdded: (count) => `${count} ditambah`,
   linesRemoved: (count) => `${count} dihapus`,
+  branches: 'Branch dan worktree',
+  worktrees: 'Worktree',
+  local: 'Lokal',
+  remote: 'Remote',
+  here: 'Di sini',
+  viewing: 'Melihat',
+  backToHead: 'Kembali ke branch workspace',
+  noBranches: 'Tidak ada branch',
+  branchesTruncated: 'Hanya 300 branch terbaru yang ditampilkan.',
+  detachedAt: (sha) => `Terlepas di ${sha}`,
+  checkedOutIn: (path) => `Dipakai di ${path}`,
+  upstreamGone: (upstream) => `${upstream} sudah dihapus`,
+  worktreeGone: 'Foldernya sudah tidak ada',
+  worktreeLocked: 'Dikunci',
+  previewOnly: 'Hanya menampilkan riwayatnya; tidak ada yang di-checkout',
   status: { A: 'Ditambah', M: 'Diubah', D: 'Dihapus', R: 'Diganti nama', C: 'Disalin', T: 'Tipe berubah', U: 'Belum di-merge', X: 'Tidak diketahui' }
 }
 
@@ -180,6 +216,7 @@ const SHAPES = {
   'arrow-up': "<path d='m5 12 7-7 7 7'/><path d='M12 19V5'/>",
   'arrow-down': "<path d='M12 5v14'/><path d='m19 12-7 7-7-7'/>",
   'x': "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>",
+  'folder': "<path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/>",
   'plus': "<path d='M5 12h14'/><path d='M12 5v14'/>",
   'minus': "<path d='M5 12h14'/>",
   'wrap-text': "<path d='m16 16-3 3 3 3'/><path d='M3 12h14.5a1 1 0 0 1 0 7H13'/><path d='M3 19h6'/><path d='M3 5h18'/>",
@@ -484,7 +521,7 @@ function commitsSection(ui: GitUi, detail: GitDetail, text: GitText, locale: str
   const count = commits.length > 0 ? `${commits.length}${detail.hasMore ? '+' : ''}` : null
   const head = sectionHeader('commits', text.commits, count, folded, ' group-head')
   if (folded) return head
-  if (commits.length === 0) return head + `<div class="gx-empty">${esc(text.empty)}</div>`
+  if (commits.length === 0) return head + (ui.status === 'loading' ? `<div class="gx-note">${esc(text.loading)}</div>` : `<div class="gx-empty">${esc(text.empty)}</div>`)
   const graph = layoutGraph(commits)
   const fit = graphFit(Math.max(...graph.map((r) => r.columns)))
   const rows = commits
@@ -512,6 +549,80 @@ function commitsSection(ui: GitUi, detail: GitDetail, text: GitText, locale: str
   return `${head}<div class="gx-commits${fit.crowded ? ' crowded' : ''}" style="${style}" role="list">${rows}</div>${tail}`
 }
 
+// ---------------------------------------------------------------------------------------------
+// Branches and worktrees (behind the branch icon), as Commits Mini lists them. A click shows that
+// one's commits; nothing is checked out.
+
+const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+function worktreeRow(tree: GitWorktree, shown: boolean, text: GitText): string {
+  const branch = tree.branch ? tree.branch.replace(/^refs\/heads\//, '') : tree.head ? text.detachedAt(tree.head.slice(0, 7)) : ''
+  const ref = tree.branch ?? tree.head ?? ''
+  const tip = [tree.path, branch, tree.prunable ? text.worktreeGone : '', tree.locked ? text.worktreeLocked : '', text.previewOnly].filter(Boolean).join('\n')
+  const action = tree.current ? 'data-action="git-view-head"' : `data-action="git-view-branch" data-ref="${esc(ref)}" data-name="${esc(branch || folderName(tree.path))}"`
+  return (
+    `<button type="button" class="gx-row gx-branch-row${shown ? ' current' : ''}${tree.prunable ? ' gone' : ''}" ${action} data-gx-tip="${esc(tip)}"${ref || tree.current ? '' : ' disabled'}>` +
+    `${gxIcon('folder', 'gx-icon gx-muted')}<span class="gx-branch-name gx-trunc">${esc(folderName(tree.path))}</span>` +
+    `<span class="gx-branch-sub gx-trunc">${esc(branch)}</span>` +
+    (tree.current ? `<span class="gx-badge head">${esc(text.here)}</span>` : '') +
+    '</button>'
+  )
+}
+
+function branchRow(branch: GitBranch, shown: boolean, text: GitText, locale: string, now: number): string {
+  const sync: string[] = []
+  if (branch.ahead) sync.push(text.toPush(branch.ahead))
+  if (branch.behind) sync.push(text.toPull(branch.behind))
+  const tracking = branch.upstream ? (branch.gone ? text.upstreamGone(branch.upstream) : [text.tracks(branch.upstream), ...sync].join(' · ')) : ''
+  const tip = [branch.name, branch.subject ?? '', branch.at ? fullDate(branch.at, locale) : '', tracking, branch.worktree ? text.checkedOutIn(branch.worktree) : '', text.previewOnly]
+    .filter(Boolean)
+    .join('\n')
+  const counts =
+    branch.ahead || branch.behind
+      ? `<span class="gx-sync" aria-label="${esc(sync.join(', '))}">` +
+        (branch.ahead ? `<span>${gxIcon('arrow-up', 'gx-icon xs')}${branch.ahead}</span>` : '') +
+        (branch.behind ? `<span>${gxIcon('arrow-down', 'gx-icon xs')}${branch.behind}</span>` : '') +
+        '</span>'
+      : ''
+  const action = branch.current ? 'data-action="git-view-head"' : `data-action="git-view-branch" data-ref="${esc(branch.ref)}" data-name="${esc(branch.name)}"`
+  return (
+    `<button type="button" class="gx-row gx-branch-row${shown ? ' current' : ''}" ${action} data-gx-tip="${esc(tip)}">` +
+    `${gxIcon('git-branch', 'gx-icon gx-muted')}<span class="gx-branch-name gx-trunc">${esc(branch.name)}</span>` +
+    `<span class="gx-branch-sub gx-trunc">${esc(branch.subject ?? '')}</span>` +
+    counts +
+    (branch.worktree ? `<span class="gx-wt-mark" aria-label="${esc(text.checkedOutIn(branch.worktree))}">${gxIcon('folder', 'gx-icon xs')}</span>` : '') +
+    (branch.at ? `<span class="gx-age">${esc(shortAge(branch.at, now, locale))}</span>` : '') +
+    '</button>'
+  )
+}
+
+function branchList(ui: GitUi, text: GitText, locale: string, now: number): string {
+  const list = ui.branchList
+  if (!list) return ''
+  let body: string
+  if (list.status === 'loading' && !list.value) body = `<div class="gx-note">${esc(text.loading)}</div>`
+  else if (list.status === 'error' && !list.value) body = `<div class="gx-note error">${esc(list.message ?? text.error)}</div>`
+  else {
+    const { branches, worktrees, truncated } = list.value!
+    const view = ui.viewRef?.ref
+    const section = (key: string, label: string, count: number, rows: () => string) =>
+      count === 0 ? '' : sectionHeader(key, label, count, ui.folded.has(key), ' tight') + (ui.folded.has(key) ? '' : rows())
+    const trees = [...worktrees].sort((a, b) => Number(b.current) - Number(a.current))
+    const local = branches.filter((b) => !b.remote)
+    const remote = branches.filter((b) => b.remote)
+    body =
+      (branches.length === 0 ? `<div class="gx-note">${esc(text.noBranches)}</div>` : '') +
+      // One working tree is just this one: the list starts to tell something from two.
+      section('branches-worktrees', text.worktrees, trees.length > 1 ? trees.length : 0, () =>
+        trees.map((tree) => worktreeRow(tree, view ? view === (tree.branch ?? tree.head) : tree.current, text)).join('')
+      ) +
+      section('branches-local', text.local, local.length, () => local.map((b) => branchRow(b, view ? view === b.ref : b.current, text, locale, now)).join('')) +
+      section('branches-remote', text.remote, remote.length, () => remote.map((b) => branchRow(b, view === b.ref, text, locale, now)).join('')) +
+      (truncated ? `<div class="gx-note">${esc(text.branchesTruncated)}</div>` : '')
+  }
+  return `<div class="gx-branches" data-gx-branches>${body}</div>`
+}
+
 /** The branch line: where HEAD is and how far from the branch it tracks; refresh on the right. */
 function bar(ui: GitUi, text: GitText): string {
   const summary = ui.detail?.summary
@@ -528,10 +639,16 @@ function bar(ui: GitUi, text: GitText): string {
         '</span>'
       : ''
   const busy = ui.status === 'loading'
+  const open = ui.branchList !== null
+  const where = ui.viewRef
+    ? `<span class="gx-where picked" data-gx-tip="${esc(`${text.viewing}: ${ui.viewRef.name}\n${text.previewOnly}`)}">${gxIcon('git-branch', 'gx-icon xs')}<span class="gx-trunc">${esc(ui.viewRef.name)}</span>` +
+      `<button type="button" class="gx-icon-btn tiny" data-action="git-view-head" data-gx-tip="${esc(text.backToHead)}" aria-label="${esc(text.backToHead)}">${gxIcon('x', 'gx-icon xs')}</button></span>`
+    : `<span class="gx-where" data-gx-tip="${esc(tip)}">${name ? `${gxIcon('git-branch', 'gx-icon xs')}<span class="gx-trunc">${esc(name)}</span>${summary?.upstream ? `<span class="gx-upstream gx-trunc">${esc(summary.upstream)}</span>` : ''}` : ''}</span>`
   return (
     '<div class="gx-bar">' +
-    `<span class="gx-where" data-gx-tip="${esc(tip)}">${name ? `${gxIcon('git-branch', 'gx-icon xs')}<span class="gx-trunc">${esc(name)}</span>${summary?.upstream ? `<span class="gx-upstream gx-trunc">${esc(summary.upstream)}</span>` : ''}` : ''}</span>` +
-    counts +
+    where +
+    (ui.viewRef ? '' : counts) +
+    `<button type="button" class="gx-icon-btn${open ? ' on' : ''}" data-action="git-toggle-branches" aria-pressed="${open}" data-gx-tip="${esc(text.branches)}" aria-label="${esc(text.branches)}">${gxIcon('git-branch')}</button>` +
     `<button type="button" class="gx-icon-btn" data-action="git-refresh" data-gx-tip="${esc(text.refresh)}" aria-label="${esc(text.refresh)}">${gxIcon('refresh-cw', busy ? 'gx-icon spin' : 'gx-icon')}</button>` +
     `<button type="button" class="gx-icon-btn" data-action="git-close" data-gx-tip="${esc(text.close)}" aria-label="${esc(text.close)}">${gxIcon('x')}</button>` +
     '</div>'
@@ -621,5 +738,5 @@ export function renderGitPanel(ui: GitUi, lang: 'en' | 'id', now: number, wrap =
     body = renderChanges(ui, ui.detail, text) + group('commits', commitsSection(ui, ui.detail, text, locale, now))
     if (ui.status === 'error' && ui.message) body = `<div class="gx-note error">${esc(ui.message)}</div>` + body
   }
-  return `<div class="git-panel gx" data-git-panel="${esc(ui.card)}">${bar(ui, text)}<div class="gx-scroll" data-gx-scroll>${body}</div></div>`
+  return `<div class="git-panel gx" data-git-panel="${esc(ui.card)}">${bar(ui, text)}${branchList(ui, text, locale, now)}<div class="gx-scroll" data-gx-scroll>${body}</div></div>`
 }

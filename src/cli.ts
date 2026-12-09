@@ -19,6 +19,7 @@ export type CliRunner = (args: readonly string[], timeoutMs: number) => Promise<
 const READ_TIMEOUT_MS = 15000
 const WRITE_TIMEOUT_MS = 15000
 const PROBE_TIMEOUT_MS = 6000
+const LAUNCH_TIMEOUT_MS = 45000
 
 /** Selectors and ids Orca issues (`id:` selectors may hold a path with spaces): never an option,
  *  never a line break. execFile runs no shell, so nothing else can be interpreted. */
@@ -37,7 +38,8 @@ const ALLOWED = [
   'plugin logs',
   'terminal switch',
   'worktree set',
-  'file diff'
+  'file diff',
+  'agent launch'
 ]
 
 export function cliCandidates(home = homedir(), platform = process.platform): string[] {
@@ -61,6 +63,14 @@ export function assertAllowed(args: readonly string[]): void {
     const allowed = new Set(['--worktree', '--workspace-status', '--environment', '--json'])
     for (const flag of flags) {
       if (!allowed.has(flag)) throw new Error(`Agent Board does not pass ${flag} to orca worktree set`)
+    }
+  }
+  // A new agent in a workspace, with no prompt: nothing is typed into any session.
+  if (command === 'agent launch') {
+    const flags = args.slice(2).filter((arg) => arg.startsWith('--'))
+    const allowed = new Set(['--agent', '--worktree', '--focus', '--environment', '--json'])
+    for (const flag of flags) {
+      if (!allowed.has(flag)) throw new Error(`Agent Board does not pass ${flag} to orca agent launch`)
     }
   }
 }
@@ -123,6 +133,13 @@ export function setWorkspaceStatus(run: CliRunner, selector: string, status: str
   if (!SAFE_VALUE.test(selector)) throw new Error('Unexpected workspace selector')
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(status)) throw new Error('Unexpected workspace status id')
   return run(['worktree', 'set', '--worktree', selector, '--workspace-status', status, ...envArgs(environment)], WRITE_TIMEOUT_MS)
+}
+
+/** Starts a new agent session (no prompt) in a workspace and shows it, as Orca's new agent tab does. */
+export function launchAgent(run: CliRunner, agent: string, selector: string, environment: string | null) {
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(agent)) throw new Error('Unexpected agent id')
+  if (!SAFE_VALUE.test(selector)) throw new Error('Unexpected workspace selector')
+  return run(['agent', 'launch', '--agent', agent, '--worktree', selector, '--focus', ...envArgs(environment)], LAUNCH_TIMEOUT_MS)
 }
 
 /** Metadata of one terminal; the board only uses its agentWait. */

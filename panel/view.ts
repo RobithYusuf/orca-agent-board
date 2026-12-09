@@ -130,6 +130,21 @@ export interface UiState {
   device?: string | null
   /** Text just copied (the install command), shown as "Copied" for a moment. */
   copied?: string | null
+  /** An ended session clicked: its notice offers a new agent in its workspace (while that notice shows). */
+  offer?: { card: string; text: string } | null
+  /** The card whose new agent is being opened. */
+  startingAgent?: string | null
+}
+
+/** The notice of an ended session, with its "Open a new agent here" button. */
+function offerButton(state: UiState): string {
+  const offer = state.offer
+  if (!offer || state.notice !== offer.text) return ''
+  const card = state.snapshot?.cards.find((c) => c.key === offer.card)
+  if (!card || card.canOpen || card.chat || card.bot || card.agent === 'agent') return ''
+  const place = [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ')
+  const busy = state.startingAgent === card.key
+  return `<button type="button" class="btn small notice-action" data-action="start-agent" data-card="${esc(card.key)}" data-gx-tip="${esc(T.startAgentTip(agentName(card.agent), place))}" ${busy ? 'aria-busy="true" disabled' : ''}>${busy ? T.startingAgent : esc(T.startAgentHere)}</button>`
 }
 
 const label = (column: Column) => T.columns[column]
@@ -224,6 +239,7 @@ const ICON = {
   bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>'
 } as const
 
@@ -767,15 +783,42 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
     ${cardLine(card)}
     <span class="card-meta">${showStatus ? statusPill(card.column) : ''}<span class="meta-text">${cardMeta(card)}</span>${flags}${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
   const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', state.git?.card === card.key ? 'has-git' : '']
+  const ref = chatRef(card, host)
+  const copied = state.copied === ref
   return `<article class="${classes.filter(Boolean).join(' ')}" data-key="${esc(card.key)}">
   <button type="button" class="card-main" data-action="open" data-card="${esc(card.key)}" ${card.canOpen ? '' : 'aria-disabled="true"'} ${opening ? 'aria-busy="true"' : ''} ${isHere ? 'aria-current="true"' : ''} data-gx-tip="${isHere ? T.youAreHere : card.canOpen ? T.openInOrca : card.bot ? T.botTip : card.chat ? T.chatTip : T.noTerminal}">
     ${body}
   </button>
   <button type="button" class="expand" data-action="expand" data-card="${esc(card.key)}" aria-expanded="${open}" aria-label="${open ? T.hideDetails : T.showDetails}" data-gx-tip="${open ? T.hideDetails : T.showDetails}">${icon(open ? 'chevronDown' : 'chevronRight')}</button>
+  <button type="button" class="copy-ref${copied ? ' is-copied' : ''}" data-action="copy-text" data-text="${esc(ref)}" data-label="${esc(card.title)}" aria-label="${esc(T.copyForChat)}" data-gx-tip="${esc(copied ? T.copied : T.copyForChat)}">${icon(copied ? 'check' : 'copy')}</button>
   ${state.tip === card.key ? ramTip(card, host) : ''}
   ${gitPanel(card, state)}
   ${open ? cardDetails(card, host, state.now) : ''}
 </article>`
+}
+
+const STATUS_EN: Record<Column, string> = { needs: 'needs you', running: 'running', stale: 'no update', done: 'done' }
+
+/**
+ * What "Copy for a chat" puts on the clipboard: four short lines naming the session, where it runs,
+ * and how an agent reaches it with `orca terminal read/send`. Written for an agent, in English.
+ * The agent reads the rest from the terminal itself; the board sends nothing.
+ */
+export function chatRef(card: Card, host: HostInfo | undefined): string {
+  const paired = host && host.key !== 'local'
+  const env = paired ? ` --environment "${host.name}"` : ''
+  const place = [...new Set([card.project, card.workspace])].join(' › ')
+  const branch = card.branch && card.branch !== card.workspace ? ` (branch ${card.branch})` : ''
+  const device = host ? ` on ${host.label}${paired ? ` (paired Orca server "${host.name}")` : ''}` : ''
+  const id = card.sessionId ? ` · session id ${card.sessionId}` : ''
+  return [
+    `Orca agent session: ${card.title} (${card.agent}, ${STATUS_EN[card.column]})`,
+    `Where: ${place}${branch}${device}`,
+    card.terminal ? `Terminal: ${card.terminal}${id}` : `No terminal (an Orca chat)${id}`,
+    card.terminal ? `Reach it: orca terminal read|send --terminal ${card.terminal}${env}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 export function workspaceCard(item: WorkspaceItem, hosts: Map<string, HostInfo>, state: UiState, showStatus: boolean): string {
@@ -1093,7 +1136,7 @@ export function renderBoard(state: UiState): string {
         ? projectsView(list, state)
         : columnsView(list, state)
   const notices = [
-    state.notice ? `<div class="notice" role="status">${esc(state.notice)}<button type="button" class="icon-btn small" data-action="dismiss-notice" aria-label="${T.close}">${icon('close')}</button></div>` : '',
+    state.notice ? `<div class="notice" role="status"><span class="notice-text">${esc(state.notice)}${offerButton(state)}</span><button type="button" class="icon-btn small" data-action="dismiss-notice" aria-label="${T.close}">${icon('close')}</button></div>` : '',
     snapshot.syncError ? `<div class="notice warn" role="alert">${esc(snapshot.syncError)}</div>` : ''
   ].join('')
   return `${header}${searchBar(state.query ?? '')}${pop}${notices}<main class="board${tree ? ' is-tree' : ''}">${body}</main>${footer(state)}`

@@ -3,7 +3,7 @@ import { newGitUi } from './git-view'
 import type { Card, Snapshot } from '../src/protocol'
 import { DEFAULT_SYNC } from '../src/protocol'
 import { agoText, durationText, texts } from '../src/i18n'
-import { bytes, bytesShort, cardMeta, cardPlace, chart, DEFAULT_PREFS, deviceHealth, installCommand, filtersActive, normalizePrefs, ramFigure, readable, render, treeGroups, visibleCards, workspaceItems, type UiState } from './view'
+import { bytes, bytesShort, cardMeta, chatRef, cardPlace, chart, DEFAULT_PREFS, deviceHealth, installCommand, filtersActive, normalizePrefs, ramFigure, readable, render, treeGroups, visibleCards, workspaceItems, type UiState } from './view'
 
 const NOW = Date.UTC(2026, 11, 7, 12)
 
@@ -468,6 +468,39 @@ test('git preview: a chip on cards on this Mac; a click opens Commits Mini\'s vi
   assert.ok(!/class="gx[^"]*"[^>]* title="/.test(html), 'tooltips in Commits Mini\'s style, not the browser\'s')
   assert.ok(html.includes('data-action="git-unstage-file" data-path="src/new.ts"'))
   assert.ok(html.includes('data-action="git-stage-file" data-path="panel/view.ts"'))
+
+  // Branches and worktrees behind the branch icon: a click shows that one's commits, nothing is checked out.
+  assert.ok(html.includes('data-action="git-toggle-branches" aria-pressed="false"'))
+  open.branchList = {
+    status: 'ready',
+    value: {
+      branches: [
+        { ref: 'refs/heads/main', name: 'main', remote: false, current: true },
+        { ref: 'refs/heads/feat', name: 'feat', remote: false, current: false, subject: 'Feature', worktree: '/w/feat' },
+        { ref: 'refs/remotes/origin/main', name: 'origin/main', remote: true, current: false }
+      ],
+      worktrees: [
+        { path: '/w/repo', branch: 'refs/heads/main', head: SHA, current: true, bare: false, locked: false, prunable: false },
+        { path: '/w/feat', branch: 'refs/heads/feat', head: SHA, current: false, bare: false, locked: false, prunable: false }
+      ],
+      truncated: false
+    }
+  }
+  const listed = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(listed.includes('data-action="git-toggle-branches" aria-pressed="true"'))
+  assert.ok(listed.includes('<span class="gx-section-label">Worktree</span><span class="gx-section-count">2</span>'))
+  assert.ok(listed.includes('<span class="gx-section-label">Lokal</span><span class="gx-section-count">2</span>'))
+  assert.ok(listed.includes('<span class="gx-section-label">Remote</span><span class="gx-section-count">1</span>'))
+  assert.ok(listed.includes('data-action="git-view-branch" data-ref="refs/heads/feat" data-name="feat"'))
+  assert.ok(listed.includes('data-action="git-view-branch" data-ref="refs/remotes/origin/main" data-name="origin/main"'))
+  assert.ok(!listed.includes('data-ref="refs/heads/main"'), "the workspace's own branch goes back to it, not to a picked view")
+  const list = listed.slice(listed.indexOf('data-gx-branches'), listed.indexOf('data-gx-scroll'))
+  assert.ok(list.length > 0 && !/checkout|switch/i.test(list.replace(/tidak ada yang di-checkout/g, '')), 'nothing offers to check out')
+  open.branchList = null
+  open.viewRef = { ref: 'refs/heads/feat', name: 'feat' }
+  const viewing = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.match(viewing, /<span class="gx-where picked"[^>]*>.*<span class="gx-trunc">feat<\/span><button type="button" class="gx-icon-btn tiny" data-action="git-view-head"/)
+  open.viewRef = null
   assert.ok(html.includes('data-action="git-stage-all"') && html.includes('data-action="git-unstage-all"'))
   assert.ok(html.includes('data-action="git-close"'))
   assert.ok(html.includes('data-git-more'), 'more commits load on scroll')
@@ -655,4 +688,45 @@ test('a chart breaks where the panel was closed and ends in a dot', () => {
   assert.match(svg, /^<span class="chart is-busy">/)
   assert.match(svg, /class="chart-dot" style="left: 98\.3\d*%; top: 53\.3\d*%/)
   assert.ok(!chart([], NOW, 'ok').includes('chart-dot'))
+})
+
+test('copy for a chat: four short lines naming the session, where it runs, and how an agent reaches it', () => {
+  const snap = snapshot([])
+  const [local, pro] = snap.hosts
+  const here = card('a', 'running', { terminal: 'term_a1', sessionId: 'sess-1', prompt: 'Fix the login', lastMessage: 'long reply' })
+  assert.equal(
+    chatRef(here, local),
+    [
+      'Orca agent session: Sesi a (claude, running)',
+      'Where: api › w1 (branch main) on M1 Max',
+      'Terminal: term_a1 · session id sess-1',
+      'Reach it: orca terminal read|send --terminal term_a1'
+    ].join('\n')
+  )
+  assert.ok(!chatRef(here, local).includes('Fix the login') && !chatRef(here, local).includes('long reply'), 'no task or reply: the agent reads the terminal')
+  const remote = chatRef(card('r', 'done', { hostKey: 'env-pro', key: 'env-pro|r', terminal: 'term_r', branch: 'w1' }), pro)
+  assert.equal(remote.split('\n')[1], 'Where: api › w1 on M1 Pro (paired Orca server "m1-pro")')
+  assert.match(remote, /--terminal term_r --environment "m1-pro"$/)
+  const chat = chatRef(card('c', 'done', { canOpen: false, chat: true, sessionId: 'orca-chat-9' }), local)
+  assert.equal(chat.split('\n').slice(2).join('\n'), 'No terminal (an Orca chat) · session id orca-chat-9')
+
+  // On the card: a copy button carrying that text.
+  const html = render(ui({ snapshot: { ...snap, cards: [here] } }))
+  assert.ok(html.includes('class="copy-ref" data-action="copy-text" data-text="Orca agent session: Sesi a (claude, running)\nWhere:'))
+  const copied = render(ui({ snapshot: { ...snap, cards: [here] }, copied: chatRef(here, local) }))
+  assert.ok(copied.includes('class="copy-ref is-copied"'))
+})
+
+test('an ended session: its notice offers a new agent in its workspace, not a chat or a bot', () => {
+  const t = texts('id')
+  const gone = card('g', 'done', { canOpen: false })
+  const html = render(ui({ snapshot: snapshot([gone]), notice: t.noTerminal, offer: { card: gone.key, text: t.noTerminal } }))
+  assert.ok(html.includes('data-action="start-agent" data-card="local|g"'))
+  assert.ok(html.includes('Buka agent baru di sini'))
+  // Another notice took its place: no button.
+  assert.ok(!render(ui({ snapshot: snapshot([gone]), notice: 'lain', offer: { card: gone.key, text: t.noTerminal } })).includes('start-agent'))
+  const chat = card('c', 'done', { canOpen: false, chat: true })
+  assert.ok(!render(ui({ snapshot: snapshot([chat]), notice: t.noTerminal, offer: { card: chat.key, text: t.noTerminal } })).includes('start-agent'))
+  const busy = render(ui({ snapshot: snapshot([gone]), notice: t.noTerminal, offer: { card: gone.key, text: t.noTerminal }, startingAgent: gone.key }))
+  assert.ok(busy.includes('aria-busy="true" disabled'))
 })

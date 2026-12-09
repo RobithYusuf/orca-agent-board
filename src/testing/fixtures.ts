@@ -91,6 +91,7 @@ export function fakeCli(answers: {
   ps?: Record<string, unknown> | ((environment: string | null) => CliAnswer)
   set?: (args: readonly string[]) => CliAnswer
   switch?: (args: readonly string[]) => CliAnswer
+  launch?: (args: readonly string[]) => CliAnswer
   /** agentWait per terminal handle; a handle missing here is not waiting. */
   waits?: Record<string, { source: string; since: number }>
   /** `orchestration run-list` rows per environment (`local` for this Mac). */
@@ -119,6 +120,7 @@ export function fakeCli(answers: {
     }
     if (command === 'worktree set') return answers.set ? answers.set(args) : ok({ worktree: {} })
     if (command === 'terminal switch') return answers.switch ? answers.switch(args) : ok({})
+    if (command === 'agent launch') return answers.launch ? answers.launch(args) : ok({ outcome: { kind: 'terminal' } })
     if (command === 'file diff') return ok({ opened: true })
     if (command === 'terminal show') {
       const handle = args[args.indexOf('--terminal') + 1]

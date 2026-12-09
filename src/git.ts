@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { lstat, open, readlink, realpath, stat } from 'node:fs/promises'
-import type { GitArea, GitCommit, GitCommitDetail, GitCommitRef, GitDetail, GitDiff, GitDiffSource, GitFileChange, GitStatus, GitSummary, GitWorkingChange } from './protocol'
+import type { GitArea, GitBranch, GitBranches, GitWorktree, GitCommit, GitCommitDetail, GitCommitRef, GitDetail, GitDiff, GitDiffSource, GitFileChange, GitStatus, GitSummary, GitWorkingChange } from './protocol'
 
 /** Runs one read-only git command in `cwd`; rejects with git's message when it fails. */
 export type GitRunner = (cwd: string, args: string[], maxBuffer?: number) => Promise<string>
@@ -29,13 +29,15 @@ export const MAX_DIFF_BYTES = 200_000
 const MAX_COUNT_BYTES = 1024 * 1024
 const COUNT_BUDGET_BYTES = 16 * 1024 * 1024
 
-const READ_ONLY = new Set(['status', 'diff', 'log', 'diff-tree'])
+const READ_ONLY = new Set(['status', 'diff', 'log', 'diff-tree', 'for-each-ref', 'worktree'])
 /** `--output` writes a file; external diff and textconv drivers run programs. */
 const REFUSED_FLAG = /^(--output|--ext-diff|--textconv|--exec|-o$|--no-index)/
 
 export function assertGitRead(args: readonly string[]): void {
   const [subcommand, ...rest] = args
   if (!subcommand || !READ_ONLY.has(subcommand)) throw new Error(`Agent Board does not run "git ${subcommand ?? ''}"`)
+  // `git worktree` also adds, moves and removes them: only its list is read.
+  if (subcommand === 'worktree' && rest[0] !== 'list') throw new Error(`Agent Board does not run "git worktree ${rest[0] ?? ''}"`)
   // Only flags before `--` can change what git does; paths after it are plain paths.
   for (const arg of rest) {
     if (arg === '--') break
@@ -165,6 +167,11 @@ export function createGitFiles(): GitFiles {
 
 export function isSha(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{7,64}$/.test(value)
+}
+
+/** A full branch name, local or remote: never an option, a range or a revision expression. */
+export function isBranchRef(value: unknown): value is string {
+  return typeof value === 'string' && value.length < 1024 && /^refs\/(heads|remotes)\/[^\s~^:?*[\\]+$/.test(value) && !value.includes('..') && !value.endsWith('.lock')
 }
 
 /** A path inside the repository as git prints it: relative, no `..`, no option-looking start. */
@@ -356,8 +363,14 @@ export function parseNumstat(out: string): Map<string, { added: number | null; r
   return counts
 }
 
-/** Changes and the first `limit` commits of HEAD, newest first, children before parents. */
-export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, limit = COMMIT_PAGE): Promise<GitDetail> {
+/**
+ * Changes and the first `limit` commits of HEAD, newest first, children before parents. With
+ * `ref` (a branch, or a detached worktree's commit) the commits are that one's: only read, nothing
+ * is checked out.
+ */
+export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, limit = COMMIT_PAGE, ref?: string): Promise<GitDetail> {
+  if (ref !== undefined && !isBranchRef(ref) && !isSha(ref)) throw new Error('not a branch')
+  const target = ref ?? 'HEAD'
   const big = 32 * 1024 * 1024
   const plain = ['--no-color', '--no-ext-diff', '--no-textconv', '--numstat', '-z']
   const count = Number.isFinite(limit) ? Math.max(1, Math.min(MAX_COMMITS, Math.floor(limit))) : COMMIT_PAGE
@@ -368,7 +381,7 @@ export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, l
   ])
   const { branch, changes: all } = parseStatus(status)
   // Before the first commit there is no history to read.
-  const log = branch.oid ? await run(cwd, ['log', '--topo-order', '--decorate=full', LOG_FORMAT, '-n', String(count + 1), 'HEAD', '--']) : ''
+  const log = branch.oid || ref ? await run(cwd, ['log', '--topo-order', '--decorate=full', LOG_FORMAT, '-n', String(count + 1), target, '--']) : ''
   const found = parseLog(log)
   const changes = all.slice(0, MAX_CHANGES)
   const counts = { staged: parseNumstat(staged), unstaged: parseNumstat(unstaged) }
@@ -388,6 +401,78 @@ export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, l
     commits: found.slice(0, count),
     hasMore: found.length > count
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Branches and worktrees, as Commits Mini lists them: read only, nothing is checked out.
+
+const MAX_BRANCHES = 300
+const REF_FIELDS = ['%(refname)', '%(refname:short)', '%(HEAD)', '%(symref)', '%(upstream:short)', '%(upstream:track,nobracket)', '%(committerdate:unix)', '%(contents:subject)']
+/** Where a branch is checked out: git 2.23 and later. */
+const WORKTREE_FIELD = '%(worktreepath)'
+
+const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, '') === b.replace(/[\\/]+$/, '')
+
+/** Parses `for-each-ref` lines of REF_FIELDS (and the worktree path). `top` is the card's worktree. */
+export function parseRefs(out: string, top = ''): GitBranch[] {
+  const branches: GitBranch[] = []
+  for (const line of out.split('\n')) {
+    if (!line) continue
+    const [ref, name, head, symref, upstream, track, unix, subject, worktree] = line.split(US)
+    if (!ref || symref) continue // origin/HEAD and other symbolic refs
+    const remote = ref.startsWith('refs/remotes/')
+    if (!remote && !ref.startsWith('refs/heads/')) continue
+    const branch: GitBranch = { ref, name: name || ref, remote, current: head === '*' }
+    if (upstream) {
+      branch.upstream = upstream
+      if (track === 'gone') branch.gone = true
+      const ahead = Number(/ahead (\d+)/.exec(track ?? '')?.[1] ?? 0)
+      const behind = Number(/behind (\d+)/.exec(track ?? '')?.[1] ?? 0)
+      if (ahead) branch.ahead = ahead
+      if (behind) branch.behind = behind
+    }
+    const seconds = Number(unix)
+    if (unix && Number.isFinite(seconds)) branch.at = seconds * 1000
+    if (subject) branch.subject = subject
+    if (worktree && !samePath(worktree, top)) branch.worktree = worktree
+    branches.push(branch)
+  }
+  return branches
+}
+
+/** Parses `git worktree list --porcelain`: blocks of `key value` lines, a blank line between. */
+export function parseWorktrees(out: string, top: string): GitWorktree[] {
+  const trees: GitWorktree[] = []
+  for (const block of out.split(/\n\s*\n/)) {
+    let tree: GitWorktree | null = null
+    for (const line of block.split('\n')) {
+      const space = line.indexOf(' ')
+      const key = space < 0 ? line : line.slice(0, space)
+      const value = space < 0 ? '' : line.slice(space + 1)
+      if (key === 'worktree') tree = { path: value, branch: null, head: null, current: samePath(value, top), bare: false, locked: false, prunable: false }
+      else if (!tree) continue
+      else if (key === 'HEAD') tree.head = isSha(value) ? value : null
+      else if (key === 'branch') tree.branch = isBranchRef(value) ? value : null
+      else if (key === 'bare') tree.bare = true
+      else if (key === 'locked') tree.locked = true
+      else if (key === 'prunable') tree.prunable = true
+    }
+    if (tree?.path) trees.push(tree)
+  }
+  return trees
+}
+
+/** The repository's branches, newest first, and its working trees. */
+export async function readBranches(run: GitRunner, cwd: string): Promise<GitBranches> {
+  const args = (fields: string[]) => ['for-each-ref', '--sort=-committerdate', `--count=${MAX_BRANCHES + 1}`, `--format=${fields.join('%1f')}`, 'refs/heads', 'refs/remotes']
+  const big = 8 * 1024 * 1024
+  const [refs, trees] = await Promise.all([
+    // An older git without the worktree field: the rest still tells a lot.
+    run(cwd, args([...REF_FIELDS, WORKTREE_FIELD]), big).catch(() => run(cwd, args(REF_FIELDS), big)),
+    run(cwd, ['worktree', 'list', '--porcelain'], big).catch(() => '')
+  ])
+  const branches = parseRefs(refs, cwd)
+  return { branches: branches.slice(0, MAX_BRANCHES), worktrees: parseWorktrees(trees, cwd).filter((t) => !t.bare), truncated: branches.length > MAX_BRANCHES }
 }
 
 export async function readCommit(run: GitRunner, cwd: string, sha: string): Promise<GitCommitDetail> {
