@@ -151,6 +151,8 @@ function offerButton(state: UiState): string {
   return `<button type="button" class="btn small notice-action" data-action="start-agent" data-card="${esc(card.key)}" data-gx-tip="${esc(T.startAgentTip(agentName(card.agent), place))}" ${busy ? 'aria-busy="true" disabled' : ''}>${busy ? T.startingAgent : esc(T.startAgentHere)}</button>`
 }
 
+
+
 const label = (column: Column) => T.columns[column]
 
 const BOARD_LABEL: Record<string, string> = {
@@ -229,6 +231,7 @@ const ICON = {
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
   laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
@@ -401,7 +404,12 @@ function gitPanel(card: Card, state: UiState): string {
 /** A small RAM chip on a session card; a click opens its note. */
 /** A session Orca put to sleep: a moon in the card's right edge, under its chevron. */
 function sleepChip(card: Card): string {
-  return card.sleeping ? `<span class="sleep-chip" role="img" aria-label="${esc(T.asleep)}" data-gx-tip="${esc(T.asleepTip)}">${icon('moon')}</span>` : ''
+  return card.sleeping ? `<span class="sleep-chip" role="img" aria-label="${esc(T.asleep)}" data-gx-tip="${esc(T.asleepTip)}">${icon('moon')}<span class="zz" aria-hidden="true">z<sup>z</sup></span></span>` : ''
+}
+
+/** A session whose terminal is closed: a power mark where an asleep one shows its moon. */
+function endedChip(card: Card): string {
+  return !card.canOpen && !card.chat && !card.bot ? `<span class="ended-chip" role="img" aria-label="${esc(T.ended)}" data-gx-tip="${esc(T.noTerminal)}">${icon('power')}</span>` : ''
 }
 
 function ramChip(card: Card, state: UiState): string {
@@ -792,7 +800,7 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
     : `${cardHead(place, card.title, corner)}
     ${cardLine(card)}
     <span class="card-meta">${showStatus ? statusPill(card.column) : ''}<span class="meta-text">${cardMeta(card)}</span>${flags}${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
-  const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', card.sleeping ? 'is-asleep' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', state.git?.card === card.key ? 'has-git' : '']
+  const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', card.sleeping ? 'is-asleep' : '', !card.canOpen && !card.chat && !card.bot ? 'is-ended' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', state.git?.card === card.key ? 'has-git' : '']
   const ref = chatRef(card, host)
   const copied = state.copied === ref
   return `<article class="${classes.filter(Boolean).join(' ')}" data-key="${esc(card.key)}">
@@ -800,7 +808,7 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
     ${body}
   </button>
   <button type="button" class="expand" data-action="expand" data-card="${esc(card.key)}" aria-expanded="${open}" aria-label="${open ? T.hideDetails : T.showDetails}" data-gx-tip="${open ? T.hideDetails : T.showDetails}">${icon(open ? 'chevronDown' : 'chevronRight')}</button>
-  ${sleepChip(card)}
+  ${sleepChip(card)}${endedChip(card)}
   <button type="button" class="copy-ref${copied ? ' is-copied' : ''}" data-action="copy-text" data-text="${esc(ref)}" data-label="${esc(card.title)}" aria-label="${esc(T.copyForChat)}" data-gx-tip="${esc(copied ? T.copied : T.copyForChat)}">${icon(copied ? 'check' : 'copy')}</button>
   ${state.tip === card.key ? ramTip(card, host) : ''}
   ${gitPanel(card, state)}

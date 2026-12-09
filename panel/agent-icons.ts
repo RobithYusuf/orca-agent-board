@@ -13,10 +13,21 @@ const OMP =
   '<defs><linearGradient id="agent-omp-gradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="oklch(0.7 0.24 340)"/><stop offset=".5" stop-color="oklch(0.62 0.21 295)"/><stop offset="1" stop-color="oklch(0.81 0.14 200)"/></linearGradient></defs>' +
   '<path fill="url(#agent-omp-gradient)" d="M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z"/>'
 
+/**
+ * Antigravity: its arch, traced from the icon Orca shows for it. Green, amber and pink across the
+ * top fade into the blue of its legs. Every copy shares the gradient ids.
+ */
+const ARCH = 'M3 63C1 63 0 61 1.5 59.5C8 52 12 40 15 28C19 12 24 2 32 2S45 12 49 28C52 40 56 52 62.5 59.5C64 61 63 63 61 63C57 63 55 60 52 55C46 44 40 36 32 36S18 44 12 55C9 60 7 63 3 63Z'
+const ANTIGRAVITY =
+  '<defs><linearGradient id="agent-ag-top" x1="0" y1="0" x2="1" y2="0"><stop offset=".22" stop-color="#34a853"/><stop offset=".5" stop-color="#fbbc04"/><stop offset=".78" stop-color="#ea4335"/></linearGradient>' +
+  '<linearGradient id="agent-ag-legs" x1="0" y1="0" x2="0" y2="1"><stop offset=".18" stop-color="#3b89ff" stop-opacity="0"/><stop offset=".6" stop-color="#3b89ff"/></linearGradient></defs>' +
+  `<path fill="url(#agent-ag-top)" d="${ARCH}"/><path fill="url(#agent-ag-legs)" d="${ARCH}"/>`
+
 const MARKS: Record<string, { viewBox: string; markup: string }> = {
   claude: { viewBox: '0 0 24 24', markup: CLAUDE },
   codex: { viewBox: '0 0 24 24', markup: CODEX },
-  omp: { viewBox: '0 0 64 64', markup: OMP }
+  omp: { viewBox: '0 0 64 64', markup: OMP },
+  antigravity: { viewBox: '0 0 64 64', markup: ANTIGRAVITY }
 }
 
 export function agentIcon(agent: string): string {

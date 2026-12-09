@@ -859,3 +859,16 @@ test('an asleep session: a moon chip, a wake tip, and the copy says it sleeps', 
   assert.ok(chatRef(asleep, undefined).includes('term_x (asleep: it wakes when opened in Orca)'))
   assert.ok(!render(base).includes('class="sleep-chip"'))
 })
+
+test('an ended session: a power mark and a faded card; a chat or a live one has none', () => {
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const ended = { ...a, canOpen: false, terminal: undefined }
+  const html = render({ ...base, snapshot: { ...snap, cards: snap.cards.map((c) => (c.key === a.key ? ended : c)) } })
+  assert.ok(html.includes('class="ended-chip" role="img" aria-label="Berakhir"'))
+  assert.ok(html.includes('is-ended'))
+  const chat = render({ ...base, snapshot: { ...snap, cards: snap.cards.map((c) => (c.key === a.key ? { ...ended, chat: true as const } : c)) } })
+  assert.ok(!chat.includes('class="ended-chip"'))
+  assert.ok(!render(base).includes('class="ended-chip"') || snap.cards.some((c) => !c.canOpen && !c.chat && !c.bot))
+})

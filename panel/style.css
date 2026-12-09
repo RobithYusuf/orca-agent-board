@@ -276,7 +276,7 @@ select, input[type="text"] {
 .pill-done { background: color-mix(in srgb, var(--status-done) 16%, transparent); color: color-mix(in srgb, var(--status-done) 75%, var(--orca-foreground)); }
 .flag { flex: none; font-size: 10.5px; padding: 0 5px; border-radius: 999px; border: 1px solid var(--orca-border); }
 .expand {
-  position: absolute; top: 5px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px;
+  position: absolute; top: 5px; right: 6px; display: grid; place-items: center; width: 20px; height: 20px;
   border: 0; border-radius: calc(var(--radius) - 3px); background: transparent; color: var(--orca-muted-foreground);
   opacity: .6;
 }
@@ -285,7 +285,8 @@ select, input[type="text"] {
 .expand .icon { width: 13px; height: 13px; }
 /* Copy for a chat: under the chevron, in the card's right-hand strip, so it covers nothing. */
 .copy-ref {
-  position: absolute; top: 30px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px;
+  /* Level with the title (the second line); the chevron, this and the moon share one 20px column. */
+  position: absolute; top: 25px; right: 6px; display: grid; place-items: center; width: 20px; height: 20px;
   border: 0; border-radius: calc(var(--radius) - 3px); background: transparent; color: var(--orca-muted-foreground);
   opacity: 0; pointer-events: none;
 }
@@ -472,9 +473,15 @@ select, input[type="text"] {
 
 /* ---- RAM chip on a card, and the note it opens ---- */
 /* In the chevron's column, level with the card's last line. */
-.sleep-chip { position: absolute; right: 9px; bottom: 10px; display: grid; place-items: center; color: var(--orca-muted-foreground); }
-.sleep-chip .icon { width: 12px; height: 12px; fill: currentColor; } /* solid: asleep; the outline moon is the sleep button */
+.sleep-chip { position: absolute; right: 11px; bottom: 9.5px; display: grid; place-items: center; color: var(--orca-muted-foreground); }
+.sleep-chip .zz { position: absolute; top: -5px; right: -4.5px; font-size: 6.75px; font-weight: 700; line-height: 1; letter-spacing: -.5px; }
+.sleep-chip .zz sup { font-size: 5.25px; vertical-align: 2.5px; }
+.sleep-chip .icon { width: 11px; height: 11px; fill: currentColor; } /* solid: asleep; the outline moon is the sleep button */
 .card.is-asleep .card-title, .card.is-asleep .card-line { opacity: .75; }
+/* Ended: the same corner as the moon, an outline power mark, fainter. */
+.ended-chip { position: absolute; right: 11px; bottom: 9.5px; display: grid; place-items: center; color: var(--orca-muted-foreground); opacity: .7; }
+.ended-chip .icon { width: 11px; height: 11px; }
+.card.is-ended .card-title, .card.is-ended .card-line { opacity: .7; }
 .ram-chip {
   display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; margin-right: -2px; padding: 0 4px; height: 16px;
   font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--orca-muted-foreground);
