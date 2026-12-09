@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-board",
   "name": "Agent Board",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Every agent session on this Mac and your paired Orca servers on one kanban board: live status, the device on every card, CPU and RAM per device, and git changes one click away.",
   "author": {
     "name": "RobithYusuf",
