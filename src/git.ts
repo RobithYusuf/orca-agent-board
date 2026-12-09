@@ -368,8 +368,10 @@ export function parseNumstat(out: string): Map<string, { added: number | null; r
  * `ref` (a branch, or a detached worktree's commit) the commits are that one's: only read, nothing
  * is checked out.
  */
-export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, limit = COMMIT_PAGE, ref?: string): Promise<GitDetail> {
+export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, limit = COMMIT_PAGE, ref?: string, path?: string): Promise<GitDetail> {
   if (ref !== undefined && !isBranchRef(ref) && !isSha(ref)) throw new Error('not a branch')
+  // One file's history, through its renames: a path inside the repository, read literally.
+  if (path !== undefined && !isRepoPath(path)) throw new Error('not a file path')
   const target = ref ?? 'HEAD'
   const big = 32 * 1024 * 1024
   const plain = ['--no-color', '--no-ext-diff', '--no-textconv', '--numstat', '-z']
@@ -381,7 +383,8 @@ export async function readDetail(run: GitRunner, files: GitFiles, cwd: string, l
   ])
   const { branch, changes: all } = parseStatus(status)
   // Before the first commit there is no history to read.
-  const log = branch.oid || ref ? await run(cwd, ['log', '--topo-order', '--decorate=full', LOG_FORMAT, '-n', String(count + 1), target, '--']) : ''
+  const follow = path === undefined ? [] : ['--follow']
+  const log = branch.oid || ref ? await run(cwd, ['log', '--topo-order', '--decorate=full', LOG_FORMAT, ...follow, '-n', String(count + 1), target, '--', ...(path === undefined ? [] : [path])]) : ''
   const found = parseLog(log)
   const changes = all.slice(0, MAX_CHANGES)
   const counts = { staged: parseNumstat(staged), unstaged: parseNumstat(unstaged) }

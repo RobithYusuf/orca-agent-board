@@ -362,7 +362,7 @@ declare module 'orca' {
     'board.startAgent': { input: { cardKey: string }; output: { ok: boolean; message?: string } }
     'board.icon': { input: { repoKey: string }; output: { src: string } | null }
     /** The git preview of a card's workspace (this Mac only): changes and the first `limit` commits. */
-    'board.git': { input: { cardKey: string; limit?: number; ref?: string }; output: GitAnswer<GitDetail> }
+    'board.git': { input: { cardKey: string; limit?: number; ref?: string; path?: string }; output: GitAnswer<GitDetail> }
     'board.gitBranches': { input: { cardKey: string }; output: GitAnswer<GitBranches> }
     'board.gitCommit': { input: { cardKey: string; sha: string }; output: GitAnswer<GitCommitDetail> }
     'board.gitDiff': { input: { cardKey: string; source: GitDiffSource }; output: GitAnswer<GitDiff> }

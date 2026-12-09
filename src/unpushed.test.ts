@@ -36,3 +36,27 @@ test('commits on no remote branch are marked unpushed; a repository without a re
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("a file's history: only the commits that changed it, through a rename; odd paths refused", async () => {
+  const { dir, work, git } = repoWithRemote()
+  try {
+    writeFileSync(join(work, 'old.txt'), 'one\n')
+    writeFileSync(join(work, 'other.txt'), 'x\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'Add both')
+    writeFileSync(join(work, 'other.txt'), 'y\n')
+    git('commit', '-q', '-am', 'Only the other')
+    git('mv', 'old.txt', 'new.txt')
+    git('commit', '-q', '-m', 'Rename')
+    writeFileSync(join(work, 'new.txt'), 'two\n')
+    git('commit', '-q', '-am', 'Edit the renamed one')
+    const run = createGitRunner()
+    const detail = await readDetail(run, createGitFiles(), work, 30, undefined, 'new.txt')
+    assert.deepEqual(detail.commits.map((c) => c.subject), ['Edit the renamed one', 'Rename', 'Add both'])
+    for (const bad of ['../x', '/etc/passwd', '--output=/tmp/x', 'a\0b']) {
+      await assert.rejects(readDetail(run, createGitFiles(), work, 30, undefined, bad), /not a file path/)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

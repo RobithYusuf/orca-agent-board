@@ -632,9 +632,15 @@ select, input[type="text"] {
 .gx-row:hover { background: var(--cm-hover); }
 /* Files in their folders: one 12px step a level. */
 .gx-row.tree { padding-left: calc(12px + var(--depth, 0) * 12px); }
-.gx-commit-files-inner > .gx-row.tree { padding-left: calc(var(--indent) + var(--depth, 0) * 12px); }
+.gx-commit-files-inner > .gx-row.tree, .gx-commit-files-inner > .gx-file-line > .gx-row.tree { padding-left: calc(var(--indent) + var(--depth, 0) * 12px); }
 .gx-dir-row .gx-chevron { flex: none; }
 .gx-dir-row .gx-file-name { color: var(--cm-dim); }
+.gx-history {
+  display: flex; align-items: center; gap: 4px; margin: 0 12px 4px; padding: 2px 4px 2px 8px; min-width: 0;
+  border-radius: calc(var(--radius) - 3px); background: color-mix(in srgb, var(--cm-graph-ref) 12%, transparent);
+  font-size: 11px; color: var(--orca-foreground);
+}
+.gx-history .gx-trunc { flex: 1 1 auto; min-width: 0; }
 .gx-dir-count { flex: none; margin-left: auto; font-size: 11px; color: var(--cm-dim); font-variant-numeric: tabular-nums; }
 .gx-chevron { width: 12px; height: 12px; color: var(--cm-dim); transition: transform 0.12s; }
 .gx-chevron.folded { transform: rotate(-90deg); }
@@ -669,7 +675,7 @@ select, input[type="text"] {
 .gx-commit-files { position: relative; padding-bottom: 4px; background: color-mix(in srgb, var(--orca-muted) 20%, transparent); }
 .gx-graph-through { position: absolute; left: 4px; top: 0; width: var(--graph-w); pointer-events: none; }
 .gx-commit-files-inner > .gx-meta, .gx-commit-files-inner > .gx-message, .gx-commit-files-inner > .gx-note,
-.gx-commit-files-inner > .gx-more-btn, .gx-commit-files-inner > .gx-row { padding-left: var(--indent); }
+.gx-commit-files-inner > .gx-more-btn, .gx-commit-files-inner > .gx-row, .gx-commit-files-inner > .gx-file-line > .gx-row:not(.tree) { padding-left: var(--indent); }
 .gx-meta { padding: 3px 12px 2px; font-size: 11px; color: var(--cm-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gx-message {
   padding: 0 12px 2px; font-size: 11px; color: var(--cm-dim); white-space: pre-wrap; overflow-wrap: anywhere;

@@ -23,6 +23,8 @@ export interface GitUi {
   fullMessages: Set<string>
   /** Files in their folders rather than a flat list (the panel's stored preference). */
   tree?: boolean
+  /** Commits narrowed to those that changed this file (through its renames). */
+  history: string | null
   folded: Set<string>
   /** The file last opened, marked in its list. */
   opened: string | null
@@ -49,6 +51,7 @@ export function newGitUi(card: string, workspaceKey: string, limit: number): Git
     expanded: new Set(),
     details: new Map(),
     fullMessages: new Set(),
+    history: null,
     folded: new Set(),
     opened: null,
     staging: false,
@@ -78,6 +81,8 @@ const EN = {
   detached: 'Detached HEAD',
   showMore: 'Show more',
   viewAsTree: 'View as tree',
+  historyOf: (file: string) => `History of ${file}`,
+  allCommits: 'All commits',
   viewAsList: 'View as list',
   unpushed: 'Not pushed yet',
   showLess: 'Show less',
@@ -145,6 +150,8 @@ const ID: GitText = {
   detached: 'HEAD terlepas (detached)',
   showMore: 'Selengkapnya',
   viewAsTree: 'Tampilkan sebagai pohon',
+  historyOf: (file: string) => `Riwayat ${file}`,
+  allCommits: 'Semua commit',
   viewAsList: 'Tampilkan sebagai daftar',
   unpushed: 'Belum di-push',
   showLess: 'Ringkas',
@@ -224,6 +231,7 @@ const SHAPES = {
   'arrow-up': "<path d='m5 12 7-7 7 7'/><path d='M12 19V5'/>",
   'arrow-down': "<path d='M12 5v14'/><path d='m19 12-7 7-7-7'/>",
   'x': "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>",
+  'history': "<path d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/><path d='M3 3v5h5'/><path d='M12 7v5l4 2'/>",
   'list-tree': "<path d='M21 12h-8'/><path d='M21 6H8'/><path d='M21 18h-8'/><path d='M3 6v4c0 1.1.9 2 2 2h3'/><path d='M3 10v6c0 1.1.9 2 2 2h3'/>",
   'list': "<path d='M3 12h.01'/><path d='M3 18h.01'/><path d='M3 6h.01'/><path d='M8 12h13'/><path d='M8 18h13'/><path d='M8 6h13'/>",
   'folder': "<path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/>",
@@ -392,8 +400,13 @@ function sectionHeader(key: string, label: string, count: number | string | null
   )
 }
 
+/** The clock beside a file: its commits only, through its renames. */
+function historyButton(path: string, text: GitText): string {
+  return actButton('git-history', 'history', text.historyOf(path), `data-path="${esc(path)}"`, false)
+}
+
 /** A small button beside a row or a section, as Source Control's + and −. */
-function actButton(action: string, name: 'plus' | 'minus' | 'list' | 'list-tree', label: string, data: string, disabled: boolean): string {
+function actButton(action: string, name: 'plus' | 'minus' | 'list' | 'list-tree' | 'history', label: string, data: string, disabled: boolean): string {
   return (
     `<button type="button" class="gx-act" data-action="${action}"${data ? ` ${data}` : ''} data-gx-tip="${esc(label)}" aria-label="${esc(label)}"${disabled ? ' disabled' : ''}>` +
     `${gxIcon(name)}</button>`
@@ -451,12 +464,14 @@ function changeRow(file: GitWorkingChange, text: GitText, open: boolean, busy: b
   const old = file.oldPath ? ` data-old="${esc(file.oldPath)}"` : ''
   const row = fileRow(file, text, open, `data-action="git-open-change" data-area="${esc(file.area)}" data-path="${esc(file.path)}"${old}`, depth)
   const data = `data-path="${esc(file.path)}"${old}`
+  const history = file.area === 'untracked' ? '' : historyButton(file.path, text)
   const act =
-    file.area === 'staged'
+    history +
+    (file.area === 'staged'
       ? actButton('git-unstage-file', 'minus', text.unstageFile, data, busy)
       : file.conflict
         ? ''
-        : actButton('git-stage-file', 'plus', text.stageFile, data, busy)
+        : actButton('git-stage-file', 'plus', text.stageFile, data, busy))
   return `<div class="gx-file-line${open ? ' open' : ''}">${row}${act ? `<span class="gx-row-acts">${act}</span>` : ''}</div>`
 }
 
@@ -598,8 +613,13 @@ function commitBody(ui: GitUi, detail: GitCommitDetail, text: GitText): string {
   if (detail.files.length === 0) return message + `<div class="gx-note">${esc(text.noFiles)}</div>`
   const key = `files:${detail.sha}`
   const folded = ui.folded.has(key)
-  const row = (file: GitFileChange, depth?: number) =>
-    fileRow(file, text, ui.opened === commitFileKey(detail.sha, file.path), `data-action="git-open-file" data-sha="${esc(detail.sha)}" data-path="${esc(file.path)}"`, depth)
+  const row = (file: GitFileChange, depth?: number) => {
+    const open = ui.opened === commitFileKey(detail.sha, file.path)
+    const line = fileRow(file, text, open, `data-action="git-open-file" data-sha="${esc(detail.sha)}" data-path="${esc(file.path)}"`, depth)
+    // A deleted file has no history at HEAD to follow.
+    const history = file.status === 'D' ? '' : `<span class="gx-row-acts">${historyButton(file.path, text)}</span>`
+    return `<div class="gx-file-line${open ? ' open' : ''}${depth === undefined ? '' : ' tree'}">${line}${history}</div>`
+  }
   const files = folded ? '' : ui.tree ? treeRows(detail.files, `c:${detail.sha}`, ui.folded, row) : detail.files.map((file) => row(file)).join('')
   const truncated = detail.filesTruncated && !folded ? `<div class="gx-note">${esc(text.filesTruncated)}</div>` : ''
   return message + sectionHeader(key, text.changes, detail.files.length, folded, ' in-commit') + files + truncated
@@ -609,10 +629,15 @@ function commitsSection(ui: GitUi, detail: GitDetail, text: GitText, locale: str
   const folded = ui.folded.has('commits')
   const commits = detail.commits
   const count = commits.length > 0 ? `${commits.length}${detail.hasMore ? '+' : ''}` : null
-  const head = sectionHeader('commits', text.commits, count, folded, ' group-head')
+  const filter = ui.history
+    ? `<div class="gx-history" role="status">${gxIcon('history', 'gx-icon xs')}<span class="gx-trunc" data-gx-tip="${esc(ui.history)}">${esc(text.historyOf(splitPath(ui.history).name))}</span>` +
+      `<button type="button" class="gx-icon-btn tiny" data-action="git-history-clear" data-gx-tip="${esc(text.allCommits)}" aria-label="${esc(text.allCommits)}">${gxIcon('x', 'gx-icon xs')}</button></div>`
+    : ''
+  const head = sectionHeader('commits', text.commits, count, folded, ' group-head') + filter
   if (folded) return head
   if (commits.length === 0) return head + (ui.status === 'loading' ? `<div class="gx-note">${esc(text.loading)}</div>` : `<div class="gx-empty">${esc(text.empty)}</div>`)
-  const graph = layoutGraph(commits)
+  // A file's commits skip the ones between them: their lines would lie, so each is a dot alone.
+  const graph = layoutGraph(ui.history ? commits.map((c) => ({ ...c, parents: [] })) : commits)
   const fit = graphFit(Math.max(...graph.map((r) => r.columns)))
   const rows = commits
     .map((commit, index) => {

@@ -815,3 +815,34 @@ test('files as a tree: one row for a folder of one folder, folders before files 
   const tree = render({ ...base, snapshot: { ...snap, git }, git: open, prefs: { ...DEFAULT_PREFS, gitTree: true } })
   assert.ok(tree.includes('aria-pressed="true"') && tree.includes('gx-file-row tree" style="--depth:1"') && !tree.includes('gx-file-dir'))
 })
+
+test("a file's history: a clock on tracked files, a bar naming the file with a way back, the graph's lines hidden", () => {
+  const base = ui()
+  const snap = base.snapshot!
+  const a = snap.cards.find((c) => c.key === 'local|a')!
+  const git = { [a.workspaceKey]: { branch: 'main', head: 'a'.repeat(40), upstream: null, ahead: 0, behind: 0, files: 2 } }
+  const open = newGitUi('local|a', a.workspaceKey, 30)
+  open.status = 'ready'
+  const commit = (c: string, parents: string[]) => ({ sha: c.repeat(40), short: c.repeat(7), subject: c, at: NOW, author: 'Ada', parents, refs: [] })
+  open.detail = {
+    summary: git[a.workspaceKey],
+    changes: [
+      { area: 'unstaged', status: 'M', path: 'src/a.ts', added: 1, removed: 0 },
+      { area: 'untracked', status: 'U', path: 'new.ts', added: 1, removed: 0 }
+    ],
+    changesTruncated: false,
+    commits: [commit('a', ['c'.repeat(40)]), commit('b', ['d'.repeat(40)])],
+    hasMore: false
+  }
+  const all = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(all.includes('data-action="git-history" data-path="src/a.ts"'))
+  assert.ok(!all.includes('data-action="git-history" data-path="new.ts"'), 'an untracked file has no history')
+  assert.ok(!all.includes('class="gx-history"'))
+  open.history = 'src/a.ts'
+  const one = render({ ...base, snapshot: { ...snap, git }, git: open })
+  assert.ok(one.includes('class="gx-history" role="status"') && one.includes('>Riwayat a.ts</span>') && one.includes('data-action="git-history-clear"'))
+  // The full list draws lines between commits; a file's commits are dots alone.
+  const lines = (html: string) => (html.slice(html.indexOf('class="gx-commits')).match(/<path d="[^"]*" data-l=/g) ?? []).length
+  assert.ok(lines(all) > 0)
+  assert.equal(lines(one), 0)
+})

@@ -911,8 +911,8 @@ export function createBoard(deps: BoardDeps) {
   }
 
   /** The preview under a card: changes, and commits of HEAD or of `ref`. Its numbers also refresh the chip at once. */
-  async function gitDetail(cardKey: string, limit?: number, ref?: string): Promise<GitAnswer<GitDetail>> {
-    const answer = await gitAnswer(cardKey, (cwd, git, files) => readDetail(git, files, cwd, limit, ref))
+  async function gitDetail(cardKey: string, limit?: number, ref?: string, path?: string): Promise<GitAnswer<GitDetail>> {
+    const answer = await gitAnswer(cardKey, (cwd, git, files) => readDetail(git, files, cwd, limit, ref, path))
     const place = gitPlace(cardKey)
     if (answer.ok && !('message' in place)) {
       const key = place.card.workspaceKey

@@ -392,12 +392,24 @@ async function onAction(el: HTMLElement): Promise<void> {
       return
     }
     case 'git-view-branch':
-    case 'git-view-head': {
+    case 'git-view-head':
+    case 'git-history':
+    case 'git-history-clear': {
       const ui = state.git
       const ref = el.dataset.ref
       if (!ui) return
-      // Only what the preview shows changes: nothing is checked out.
-      ui.viewRef = action === 'git-view-branch' && ref ? { ref, name: el.dataset.name || ref } : null
+      // Only what the preview shows changes: nothing is checked out. A file's history narrows the
+      // commits of whatever branch is shown; another branch shows all of its commits.
+      if (action === 'git-history') {
+        const path = el.dataset.path
+        if (!path || ui.history === path) return
+        ui.history = path
+        ui.folded.delete('commits')
+      } else if (action === 'git-history-clear') ui.history = null
+      else {
+        ui.viewRef = action === 'git-view-branch' && ref ? { ref, name: el.dataset.name || ref } : null
+        ui.history = null
+      }
       ui.branchList = null
       ui.expanded.clear()
       ui.details.clear()
@@ -927,6 +939,7 @@ async function loadGit(ui: GitUi, options: { limit?: number; silent?: boolean } 
   }
   gitBusy = true
   const ref = ui.viewRef?.ref
+  const path = ui.history ?? undefined
   const limit = options.limit ?? ui.limit
   const before = JSON.stringify([ui.status, ui.message, ui.detail])
   if (!options.silent) {
@@ -935,9 +948,9 @@ async function loadGit(ui: GitUi, options: { limit?: number; silent?: boolean } 
   }
   const first = !ui.detail
   try {
-    const answer = await orca.plugin.request('board.git', { cardKey: ui.card, limit, ...(ref ? { ref } : {}) }, { timeoutMs: 30000 })
-    // Closed, or another branch picked meanwhile: that one is read next.
-    if (state.git !== ui || ui.viewRef?.ref !== ref) return
+    const answer = await orca.plugin.request('board.git', { cardKey: ui.card, limit, ...(ref ? { ref } : {}), ...(path !== undefined ? { path } : {}) }, { timeoutMs: 30000 })
+    // Closed, or another branch or file picked meanwhile: that one is read next.
+    if (state.git !== ui || ui.viewRef?.ref !== ref || (ui.history ?? undefined) !== path) return
     if (answer.ok) {
       if (first) requestAnimationFrame(revealGit)
       ui.detail = answer.value
