@@ -62,18 +62,23 @@ export function gitEnv(base: Record<string, string | undefined>, path: string): 
 }
 
 export function createGitRunner(): GitRunner {
-  return gitRunner(assertGitRead)
+  return gitRunner(assertGitRead, false)
 }
 
 /** Runs only the staging commands below: the one place Agent Board writes, and only to the index. */
 export function createGitIndexRunner(): GitRunner {
-  return gitRunner(assertIndexCommand)
+  return gitRunner(assertIndexCommand, true)
 }
 
 /** Git LFS's own commands, as `git lfs install --local` writes them into a repository's config. */
 const LFS_COMMANDS: Record<string, string> = { clean: 'git-lfs clean -- %f', smudge: 'git-lfs smudge -- %f', process: 'git-lfs filter-process' }
-/** Config files the person wrote themselves: ~/.gitconfig and the system one. */
-const OWN_SCOPES = new Set(['global', 'system'])
+/**
+ * Config the repository cannot write: ~/.gitconfig, the system one, and the one built into git
+ * itself (Apple's git reads its own gitconfig, with credential.helper=osxkeychain, as "unknown").
+ * A repository's config and the files it includes show as local or worktree; the board passes no
+ * --file and keeps no GIT_CONFIG* variable, so nothing else can be "unknown".
+ */
+const OWN_SCOPES = new Set(['global', 'system', 'unknown'])
 
 /**
  * `-c` flags that switch off the filter drivers a repository brings with it. A driver's clean,
@@ -82,24 +87,54 @@ const OWN_SCOPES = new Set(['global', 'system'])
  * in the person's own global or system config runs as their own git would run it (Git LFS keeps
  * working); one set in the repository's config (or anywhere else) is switched off, unless it is
  * exactly Git LFS. Empty commands and `required=false` make git read the file as it is.
- * `configOut` is `git config -z --show-scope --get-regexp ^filter\.`.
+ *
+ * Git LFS itself reads the repository's config and runs what it names there: `lfs.extension.*`
+ * programs on every clean and smudge, custom transfer agents, and the ssh, askpass, proxy and
+ * credential programs it uses to download. When the repository's own config sets any of them
+ * (an `lfs.*` key beyond LFS_DATA_KEY, `core.sshcommand`, `core.askpass`, `core.gitproxy`,
+ * `credential.*`), Git LFS is switched off too. A committed `.lfsconfig` is safe: Git LFS ignores
+ * those keys there.
+ * `configOut` is `git config -z --show-scope --get-regexp` with CONFIG_PATTERN.
  */
+/**
+ * `lfs.*` keys that only hold data, which Git LFS itself writes into a repository's config (a
+ * private repository gets `lfs.<url>.access=basic` after signing in; a custom server `lfs.url`).
+ * Any other `lfs.*` key (extension, customtransfer, standalonetransferagent, one not known here)
+ * switches Git LFS off. Matched against the key in lower case.
+ */
+const LFS_DATA_KEY =
+  /^lfs\.(repositoryformatversion|url|locksverify|setlockablereadonly|lockignoredfiles|fetchinclude|fetchexclude|fetchrecent[a-z]*|pruneoffsetdays|pruneremotetocheck|allowincompletepush|concurrenttransfers|activitytimeout|dialtimeout|tlstimeout|keepalive|batch|skipdownloaderrors|cachecredentials|basictransfersonly|tustransfers|transfer\.[a-z]+)$|^lfs\..+\.(access|locksverify|contenttype)$/
+
+export const CONFIG_PATTERN = '^(filter|lfs|credential)\\.|^core\\.(sshcommand|askpass|gitproxy)$'
+
 export function filterOverrides(configOut: string): string[] {
   const parts = configOut.split('\0')
   const unsafe = new Set<string>()
+  let lfsDefined = false
+  let lfsConfigured = false
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const scope = parts[i] ?? ''
     const entry = parts[i + 1] ?? ''
     const cut = entry.indexOf('\n')
+    // Git prints section and variable names in lower case and a filter's own name as it is written:
+    // the name keeps its case (`filter.Evil.clean` is not `filter.evil.clean`).
     const key = cut === -1 ? entry : entry.slice(0, cut)
+    const lower = key.toLowerCase()
     const value = cut === -1 ? '' : entry.slice(cut + 1)
+    if (key.startsWith('filter.lfs.')) lfsDefined = true
+    if (OWN_SCOPES.has(scope)) continue
+    if ((lower.startsWith('lfs.') && !LFS_DATA_KEY.test(lower)) || lower.startsWith('credential.') || /^core\.(sshcommand|askpass|gitproxy)$/.test(lower)) {
+      lfsConfigured = true
+      continue
+    }
     const match = /^filter\.(.+)\.([^.]+)$/.exec(key)
-    if (!match || OWN_SCOPES.has(scope)) continue
+    if (!match) continue
     const [, name, command] = match as unknown as [string, string, string]
     if (!(command in LFS_COMMANDS)) continue
     if (name === 'lfs' && value === LFS_COMMANDS[command]) continue
     unsafe.add(name)
   }
+  if (lfsDefined && lfsConfigured) unsafe.add('lfs')
   const flags: string[] = []
   for (const name of unsafe) {
     // `-c key=value` splits at the first "=": such a name could not be switched off reliably.
@@ -119,6 +154,19 @@ export const GIT_PATH = [...GIT_DIRS, '/bin'].join(':')
 export function findGit(exists: (path: string) => boolean = existsSync): string | null {
   return GIT_DIRS.map((dir) => `${dir}/git`).find((path) => exists(path)) ?? null
 }
+
+/** Set on every command, whatever the repository's config says. */
+const FIXED_CONFIG = [
+  ['core.quotepath', 'off'],
+  ['color.ui', 'never'],
+  ['core.fsmonitor', 'false'],
+  ['log.showSignature', 'false'],
+  ['diff.submodule', 'short'],
+  ['status.submoduleSummary', 'false'],
+  ['submodule.recurse', 'false']
+].flatMap(([key, value]) => ['-c', `${key}=${value}`])
+
+export const LFS_REFUSED = "Agent Board does not stage in this repository: its own Git LFS settings could run a program. Stage it yourself once you trust the repository's config."
 
 function runGit(git: string, cwd: string, args: string[], maxBuffer: number, env: Record<string, string | undefined>): Promise<{ ok: boolean; code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
@@ -152,7 +200,7 @@ async function entryExists(path: string): Promise<boolean> {
   }
 }
 
-function gitRunner(check: (args: readonly string[]) => void): GitRunner {
+function gitRunner(check: (args: readonly string[]) => void, writes: boolean): GitRunner {
   return async (cwd, args, maxBuffer = 8 * 1024 * 1024) => {
     check(args)
     const git = findGit()
@@ -164,14 +212,19 @@ function gitRunner(check: (args: readonly string[]) => void): GitRunner {
     const env = gitEnv(process.env, GIT_PATH)
     // The filter drivers defined right now and where, read just before the command. Reading config
     // runs nothing; exit 1 means none is defined.
-    const config = await runGit(git, cwd, [`--work-tree=${top}`, 'config', '-z', '--show-scope', '--get-regexp', '^filter\\.'], 1024 * 1024, env)
+    const config = await runGit(git, cwd, [`--work-tree=${top}`, 'config', '-z', '--show-scope', '--get-regexp', CONFIG_PATTERN], 1024 * 1024, env)
     if (!config.ok && config.code !== 1) throw new Error(config.err.trim().split('\n')[0] || 'git config failed')
     const filters = filterOverrides(config.ok ? config.out : '')
+    // With Git LFS switched off, `git add` would put a large file itself in the index, not its LFS
+    // pointer: the board does not stage in such a repository.
+    if (writes && filters.includes('filter.lfs.clean=')) throw new Error(LFS_REFUSED)
     // log.showSignature would run gpg on every commit listed and put its output between them.
     // A submodule's dirt is found by running git inside it, with that submodule's own config (its own
     // filters): status and diff leave it out, and still show a submodule moved to another commit.
     const command = args[0] === 'status' || args[0] === 'diff' ? [args[0], '--ignore-submodules=dirty', ...args.slice(1)] : args
-    const full = ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...filters, `--work-tree=${top}`, ...command]
+    // diff.submodule=diff would run git inside a submodule, which obeys that submodule's own
+    // diff.external (--no-ext-diff does not reach it): submodules are shown as commit ids only.
+    const full = [...FIXED_CONFIG, ...filters, `--work-tree=${top}`, ...command]
     const answer = await runGit(git, cwd, full, maxBuffer, env)
     if (answer.ok) return answer.out
     throw new Error(answer.err.trim().split('\n')[0] || 'git failed')

@@ -50,3 +50,9 @@ test('bash start-up files and the launcher hand-off are not passed to the orca c
   for (const name of ['BASH_ENV', 'ENV', 'BASH_FUNC_ls', 'ORCA_CLI_COMMAND', 'ORCA_CLI_HANDOFF', 'ORCA_NODE_OPTIONS']) assert.equal(env[name], undefined, name)
   assert.equal(env.HOME, '/Users/x')
 })
+
+test('Xcode variables that make /usr/bin/git pick another git are not passed on', () => {
+  const env = childEnv({ DEVELOPER_DIR: '/x', SDKROOT: '/x', TOOLCHAINS: 'x', xcrun_log: '1', HOME: '/Users/x' })
+  for (const name of ['DEVELOPER_DIR', 'SDKROOT', 'TOOLCHAINS', 'xcrun_log']) assert.equal(env[name], undefined, name)
+  assert.equal(env.HOME, '/Users/x')
+})

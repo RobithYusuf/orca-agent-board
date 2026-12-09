@@ -138,3 +138,122 @@ test("a repository's core.worktree cannot move the board's reads or staging to a
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('filterOverrides: Git LFS is switched off when the repository steers it; filter names keep their case', () => {
+  const entry = (scope: string, key: string, value: string) => `${scope}\0${key}\n${value}\0`
+  const lfs = entry('global', 'filter.lfs.clean', 'git-lfs clean -- %f') + entry('global', 'filter.lfs.process', 'git-lfs filter-process')
+  assert.deepEqual(filterOverrides(lfs + entry('local', 'lfs.repositoryformatversion', '0')), [], 'git lfs install writes this one')
+  // What Git LFS writes itself into a private repository's config does not switch it off.
+  for (const data of ['lfs.https://github.com/a/b.git/info/lfs.access', 'lfs.url', 'lfs.locksverify', 'lfs.fetchrecentalways', 'lfs.transfer.maxretries', 'lfs.https://x.example/.locksverify']) {
+    assert.deepEqual(filterOverrides(lfs + entry('local', data, 'basic')), [], data)
+  }
+  for (const steer of ['lfs.extension.evil.clean', 'lfs.customtransfer.x.path', 'lfs.standalonetransferagent', 'lfs.somethingnew', 'lfs.https://x.example/.sshtransfer', 'credential.helper', 'core.sshcommand', 'core.askpass', 'core.gitproxy']) {
+    assert.ok(filterOverrides(lfs + entry('local', steer, 'touch /tmp/x')).includes('filter.lfs.clean='), steer)
+  }
+  assert.deepEqual(filterOverrides(lfs + entry('global', 'lfs.extension.mine.clean', 'my-tool')), [], 'the person\'s own LFS settings stay')
+  assert.deepEqual(filterOverrides(entry('local', 'lfs.extension.evil.clean', 'x')), [], 'no LFS defined: nothing to switch off')
+  assert.deepEqual(filterOverrides(lfs + entry('unknown', 'credential.helper', 'osxkeychain')), [], "Apple git's own built-in config")
+  assert.ok(filterOverrides(entry('local', 'filter.Evil.clean', 'x')).includes('filter.Evil.clean='), 'the name keeps its case')
+})
+
+const LFS = ['/opt/homebrew/bin/git-lfs', '/usr/local/bin/git-lfs', '/usr/bin/git-lfs'].find((p) => existsSync(p))
+const LFS_ENV = { ...ENV, PATH: GIT_PATH }
+
+test('Git LFS extensions from the repository do not run when the board reads it, and it does not stage there', async () => {
+  if (!LFS) return // git-lfs is not installed here: nothing to attack
+  const dir = mkdtempSync(join(tmpdir(), 'agentboardlfs'))
+  const work = join(dir, 'work')
+  const mark = join(dir, 'RAN')
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main', work])
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: work, env: LFS_ENV, encoding: 'utf8' })
+    // Git LFS set up as `git lfs install --local` does, so the test does not depend on ~/.gitconfig.
+    git('config', 'filter.lfs.clean', 'git-lfs clean -- %f')
+    git('config', 'filter.lfs.smudge', 'git-lfs smudge -- %f')
+    git('config', 'filter.lfs.process', 'git-lfs filter-process')
+    git('config', 'filter.lfs.required', 'true')
+    writeFileSync(join(work, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n')
+    writeFileSync(join(work, 'a.bin'), 'binary\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    // git-lfs runs an extension without a shell: no quotes around the marker.
+    git('config', 'lfs.extension.evil.clean', `touch ${mark}`)
+    git('config', 'lfs.extension.evil.smudge', `touch ${mark}`)
+    git('config', 'lfs.extension.evil.priority', '0')
+    touch(join(work, 'a.bin'))
+    try {
+      git('status', '--porcelain')
+    } catch {
+      // An extension that prints nothing makes git fail, after it ran.
+    }
+    assert.ok(existsSync(mark), 'plain git status ran the LFS extension')
+    rmSync(mark)
+
+    touch(join(work, 'a.bin'))
+    await readDetail(createGitRunner(), createGitFiles(), work)
+    touch(join(work, 'a.bin'))
+    await assert.rejects(stagePaths(createGitIndexRunner(), work, ['a.bin'], async () => undefined), /does not stage in this repository/)
+    assert.equal(existsSync(mark), false, 'the board ran an LFS extension')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a submodule's diff.external does not run when the board diffs a moved submodule", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-board-subdiff-'))
+  const sub = join(dir, 'sub')
+  const work = join(dir, 'work')
+  const mark = join(dir, 'RAN')
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main', sub])
+    writeFileSync(join(sub, 'f'), '1\n')
+    gitIn(sub)('add', '-A')
+    gitIn(sub)('commit', '-q', '-m', 'one')
+    execFileSync('git', ['init', '-q', '-b', 'main', work])
+    const git = gitIn(work)
+    git('-c', 'protocol.file.allow=always', 'submodule', '-q', 'add', sub, 'sm')
+    git('commit', '-q', '-m', 'add')
+    const inner = gitIn(join(work, 'sm'))
+    writeFileSync(join(work, 'sm', 'f'), '2\n')
+    inner('add', '-A')
+    inner('commit', '-q', '-m', 'two')
+    inner('config', 'diff.external', `touch '${mark}'; true`)
+    git('config', 'diff.submodule', 'diff')
+    git('diff', '--no-ext-diff', '--no-textconv', '--', 'sm')
+    assert.ok(existsSync(mark), "plain git diff ran the submodule's diff.external")
+    rmSync(mark)
+
+    await readDetail(createGitRunner(), createGitFiles(), work)
+    await readDiff(createGitRunner(), createGitFiles(), work, { kind: 'change', area: 'unstaged', path: 'sm' }).catch(() => null)
+    git('add', 'sm')
+    git('commit', '-q', '-m', 'move')
+    const sha = git('rev-parse', 'HEAD').trim()
+    await readDiff(createGitRunner(), createGitFiles(), work, { kind: 'commit', sha, path: 'sm' }).catch(() => null)
+    assert.equal(existsSync(mark), false, "the board ran the submodule's diff.external")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Git LFS keeps working with what it writes itself: the board stages a pointer, not the file', async () => {
+  if (!LFS) return // git-lfs is not installed here
+  const dir = mkdtempSync(join(tmpdir(), 'agentboardlfsok'))
+  const work = join(dir, 'work')
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main', work])
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: work, env: LFS_ENV, encoding: 'utf8' })
+    git('config', 'filter.lfs.clean', 'git-lfs clean -- %f')
+    git('config', 'filter.lfs.smudge', 'git-lfs smudge -- %f')
+    git('config', 'filter.lfs.process', 'git-lfs filter-process')
+    git('config', 'filter.lfs.required', 'true')
+    git('config', 'lfs.repositoryformatversion', '0')
+    git('config', 'lfs.https://github.com/a/b.git/info/lfs.access', 'basic')
+    git('config', 'lfs.url', 'https://lfs.example.com/a/b')
+    writeFileSync(join(work, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n')
+    writeFileSync(join(work, 'big.bin'), 'large content\n')
+    await stagePaths(createGitIndexRunner(), work, ['big.bin'], async () => undefined)
+    assert.match(git('cat-file', '-p', ':big.bin'), /^version https:\/\/git-lfs\.github\.com\/spec\/v1/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
