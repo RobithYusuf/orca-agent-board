@@ -473,7 +473,7 @@ select, input[type="text"] {
 /* ---- RAM chip on a card, and the note it opens ---- */
 /* In the chevron's column, level with the card's last line. */
 .sleep-chip { position: absolute; right: 9px; bottom: 10px; display: grid; place-items: center; color: var(--orca-muted-foreground); }
-.sleep-chip .icon { width: 12px; height: 12px; }
+.sleep-chip .icon { width: 12px; height: 12px; fill: currentColor; } /* solid: asleep; the outline moon is the sleep button */
 .card.is-asleep .card-title, .card.is-asleep .card-line { opacity: .75; }
 .ram-chip {
   display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; margin-right: -2px; padding: 0 4px; height: 16px;
