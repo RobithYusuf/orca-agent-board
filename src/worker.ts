@@ -42,7 +42,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     localLabel: localLabelFromCpu(cpus()[0]?.model),
     post: (snapshot) => orca.panels.post('board.changed', snapshot),
     statusBar: (item) => {
-      orca.host.call('statusBar.update', { id: 'summary', icon: 'agent', ...item }).catch(() => undefined)
+      orca.host.call('statusBar.update', { id: 'summary', icon: 'blocks', ...item }).catch(() => undefined)
     },
     log: (message) => orca.log(message),
     notify: (title, body) => {

@@ -91,7 +91,7 @@
       {
         "id": "summary",
         "text": "Agent Board",
-        "icon": "agent",
+        "icon": "blocks",
         "tone": "neutral",
         "tooltip": "Agent Board",
         "command": "toggle-sidebar"
