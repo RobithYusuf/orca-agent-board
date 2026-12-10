@@ -174,6 +174,34 @@ test('a paired server\'s session opens through `orca terminal switch` alone; Orc
   assert.equal((await board.open('env-pro|b')).ok, true, 'an answer without that field is taken as shown')
 })
 
+test('Orca\'s workspace.changed moves the green card at once, to the workspace it names', async () => {
+  let focus: string | null = 'term_a'
+  const cli = fakeCli({
+    environments: [],
+    focused: () => focus,
+    ps: { local: ps([worktree({ id: 'w1', active: true, agents: [agent({ pane: 'a', state: 'working' })] }), worktree({ id: 'w2', agents: [agent({ pane: 'x', state: 'done' })] })]) }
+  })
+  const board = createBoard({ run: cli, store: memoryStore(), now: () => NOW, localLabel: 'M1 Max', post: () => undefined, statusBar: () => undefined, log: () => undefined })
+  const here = async () => (await board.snapshotFor({ watch: true })).here
+  await here()
+  await board.tick()
+  assert.deepEqual(await here(), ['local|a'])
+  const lastList = () => cli.calls.filter((c) => c[0] === 'terminal' && c[1] === 'list').at(-1)
+  focus = 'term_x'
+  board.workspaceShown('w2')
+  await board.tick()
+  assert.deepEqual(lastList()?.slice(0, 4), ['terminal', 'list', '--worktree', 'id:w2'], 'the event, not worktree ps (still w1), names the workspace')
+  assert.deepEqual(await here(), ['local|x'])
+  board.workspaceShown('w-unknown')
+  focus = 'term_a'
+  await board.tick()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(lastList()?.slice(0, 4), ['terminal', 'list', '--worktree', 'id:w1'], 'a workspace the board does not know: worktree ps decides')
+  board.workspaceShown(null)
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(await here(), [], 'no workspace of this Mac on screen')
+})
+
 test('where you are: the sessions on screen in Orca, or the card last opened from the board', async () => {
   let focus: string | string[] | null = 'term_a'
   // This Mac's window on a paired server's workspace: no workspace of this Mac is the open one.

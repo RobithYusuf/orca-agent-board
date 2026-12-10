@@ -110,9 +110,14 @@ test('settings: each device is one line, its name readable in the box, the statu
   assert.ok(html.includes('<span class="device-state is-offline" data-gx-tip="gone">'))
 })
 
-test('cleared sessions are hidden until the filter asks for them', () => {
+test('cleared sessions are hidden until the filter asks for them, except the one on screen', () => {
   assert.ok(!render(ui()).includes('Sesi c'))
   assert.ok(render(ui({ prefs: { ...DEFAULT_PREFS, showCleared: true } })).includes('Sesi c'))
+  const base = ui()
+  const cleared = base.snapshot!.cards.find((c) => c.title === 'Sesi c')!
+  const onScreen = render({ ...base, snapshot: { ...base.snapshot!, here: [cleared.key] } })
+  assert.ok(onScreen.includes('Sesi c'), 'the session you are looking at shows, green')
+  assert.match(onScreen, new RegExp(`class="card [^"]*is-here[^"]*" data-key="${cleared.key.replace('|', '\\|')}"`))
 })
 
 test('text from agents is escaped', () => {

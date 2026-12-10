@@ -208,6 +208,7 @@ Agent Board is a trusted-worker plugin: its worker is a Node process on your mac
 | | What | How |
 | --- | --- | --- |
 | Reads | Sessions, workspaces, terminals, runs, RAM, load and project icons, on this Mac and each paired server | Orca's own CLI: `worktree ps`, `terminal list`, `terminal show`, `orchestration run-list`, `orchestration worker-list`, `diagnostics memory`, `repo list`, `environment list` |
+| Reads | Which workspace Orca's window shows, the moment it changes, so the green card follows | The plugin API's `workspace.changed` event (capability `workspace:read`) |
 | Reads | CPU busy on the machine it runs on | Node's `os.cpus()` counters; no program is started |
 | Reads | Memory in use on a Mac it runs on | `/usr/bin/vm_stat` |
 | Writes | Its own reading: time, cores, CPU busy and memory counts, every 5 seconds. Numbers only: no names, paths or sessions | One line in its own plugin log, which Orca keeps short |

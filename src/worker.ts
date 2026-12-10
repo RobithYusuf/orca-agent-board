@@ -53,6 +53,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   current = board
 
   orca.events.on('agent.status.changed', () => board.localChanged())
+  orca.events.on('workspace.changed', (event) => board.workspaceShown(event?.context?.workspaceId ?? null))
 
   orca.panels.handle('board.snapshot', bounded((input) => board.snapshotFor(input ?? {})))
   orca.panels.handle('board.open', bounded(({ cardKey }) => board.open(text(cardKey))))

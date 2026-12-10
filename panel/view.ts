@@ -279,11 +279,14 @@ export function matchesQuery(card: Card, query: string, hosts?: Map<string, Host
 const projectShown = (project: string, prefs: Prefs) => (prefs.project ? project === prefs.project : !prefs.hiddenProjects.includes(project))
 const botShown = (card: Card, prefs: Prefs) => !(prefs.hideBots && (card.bot || card.chat))
 
+/** Cleared from Orca's list: hidden unless Filter shows them, or it is the session on screen now. */
+const listedOrHere = (card: Card, prefs: Prefs, snapshot: Snapshot) => prefs.showCleared || card.listed || snapshot.here.includes(card.key)
+
 export function visibleCards(snapshot: Snapshot, prefs: Prefs, query = ''): Card[] {
   const hosts = query ? hostMap(snapshot) : undefined
   return snapshot.cards.filter(
     (c) =>
-      (prefs.showCleared || c.listed) &&
+      listedOrHere(c, prefs, snapshot) &&
       !prefs.hostsOff.includes(c.hostKey) &&
       projectShown(c.project, prefs) &&
       botShown(c, prefs) &&
@@ -314,7 +317,7 @@ export function workspaceItems(snapshot: Snapshot, prefs: Prefs, query = ''): Wo
   return snapshot.workspaces
     .filter((row) => !prefs.hostsOff.includes(row.hostKey) && projectShown(row.project, prefs))
     .map((row) => ({ row, agents: sortCards((byWorkspace.get(row.key) ?? []).filter((a) => botShown(a, prefs))) }))
-    .filter((item) => item.agents.some((a) => (prefs.showCleared || a.listed) && matchesQuery(a, query, hosts)))
+    .filter((item) => item.agents.some((a) => listedOrHere(a, prefs, snapshot) && matchesQuery(a, query, hosts)))
     .sort((a, b) => rank(a.row.column) - rank(b.row.column) || b.row.lastActiveAt - a.row.lastActiveAt)
 }
 

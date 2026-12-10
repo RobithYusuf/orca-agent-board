@@ -212,6 +212,10 @@ export function createBoard(deps: BoardDeps) {
   let pinnedAt = 0
   let focusAt = 0
   let focusInflight: Promise<void> | null = null
+  /** A focus read asked for while one was running: it may have read the window before the change. */
+  let focusAgain = false
+  /** The workspace Orca's window shows, from its `workspace.changed` event; undefined until one came. */
+  let shown: string | null | undefined
   let timer: ReturnType<typeof setInterval> | null = null
   let lock: Promise<unknown> = Promise.resolve()
   let starred = false
@@ -458,13 +462,24 @@ export function createBoard(deps: BoardDeps) {
     return host.inflight
   }
 
+  /** The workspace this Mac's window shows: Orca's event when it names none or one the board knows, else `worktree ps`. */
+  function activeWorktreeOf(local: HostRead): string | null {
+    if (shown === null) return null
+    if (shown !== undefined && local.selectors[`local|${shown}`] !== undefined) return shown
+    return local.activeWorktree
+  }
+
   function refreshFocus(): Promise<void> {
-    if (focusInflight) return focusInflight
+    if (focusInflight) {
+      focusAgain = true
+      return focusInflight
+    }
     focusAt = now()
     focusInflight = (async () => {
       const local = hosts.get('local')?.read
       if (!local) return
-      if (!local.activeWorktree) {
+      const active = activeWorktreeOf(local)
+      if (!active) {
         // This window shows no workspace of this Mac: a paired server's, or none. No card of this
         // Mac is where you are then. A card just opened from the board keeps its mark for the
         // moment the window needs to come back to it.
@@ -476,7 +491,7 @@ export function createBoard(deps: BoardDeps) {
         publish()
         return
       }
-      const answer = await listWorkspaceTerminals(run, local.activeWorktree).catch(() => null)
+      const answer = await listWorkspaceTerminals(run, active).catch(() => null)
       // No answer says nothing about where you are; keep the mark.
       if (!answer?.ok) return
       const handles = visibleTerminalsOf(answer.result)
@@ -492,6 +507,10 @@ export function createBoard(deps: BoardDeps) {
       publish()
     })().finally(() => {
       focusInflight = null
+      if (focusAgain) {
+        focusAgain = false
+        void refreshFocus()
+      }
     })
     return focusInflight
   }
@@ -1042,6 +1061,11 @@ export function createBoard(deps: BoardDeps) {
     localChanged(): void {
       const local = hosts.get('local')
       if (local) local.dirty = true
+    },
+    /** Orca's window shows another workspace (`workspace.changed`): the green card follows now, not at the next poll. */
+    workspaceShown(workspaceId: string | null): void {
+      shown = workspaceId
+      if (panelActive()) void refreshFocus()
     },
     tick,
     snapshotFor,
