@@ -425,14 +425,19 @@ test('the project filter is the board\'s own dropdown, with project icons', () =
   assert.match(open, /data-value="api"><span class="repo-icon ri-2" aria-hidden="true"><\/span><span class="dd-text">api<\/span>/)
 })
 
-test('an Orca Bot and a chat get a small mark, and their card says where to open them', () => {
+test('an Orca Bot and a chat get a small mark; a bot chat opens in Orca, another chat says where to open it', () => {
   const base = ui()
   const snap = base.snapshot!
-  const cards = snap.cards.map((c) => (c.key === 'local|a' ? { ...c, canOpen: false, chat: true, bot: 'Lead' } : c.key === 'local|b' ? { ...c, canOpen: false, chat: true } : c))
+  const cards = snap.cards.map((c) => (c.key === 'local|a' ? { ...c, canOpen: false, chat: true, bot: 'Lead', sessionId: 's-a' } : c.key === 'local|b' ? { ...c, canOpen: false, chat: true, sessionId: 's-b' } : c))
   const html = render({ ...base, snapshot: { ...snap, cards } })
-  assert.ok(html.includes('<span class="flag" data-gx-tip="Orca Bot: buka dari bagian Bots di sidebar Orca">bot</span>'))
+  assert.ok(html.includes('<span class="flag" data-gx-tip="Chat sebuah Orca Bot">bot</span>'))
   assert.ok(html.includes('<span class="flag" data-gx-tip="Chat Orca: buka dari sidebar Orca">chat</span>'))
-  assert.match(html, /data-card="local\|a" aria-disabled="true"[^>]*data-gx-tip="Orca Bot: buka dari bagian Bots di sidebar Orca"/)
+  const bot = html.match(/<button type="button" class="card-main" data-action="open" data-card="local\|a"[^>]*>/)?.[0] ?? ''
+  assert.ok(bot && !bot.includes('aria-disabled'), 'a bot chat is clickable')
+  assert.match(bot, /data-gx-tip="Buka sesi di Orca"/)
+  assert.match(html, /data-card="local\|b" aria-disabled="true"[^>]*data-gx-tip="Chat Orca: buka dari sidebar Orca"/)
+  const noId = render({ ...base, snapshot: { ...snap, cards: cards.map((c) => (c.key === 'local|a' ? { ...c, sessionId: undefined } : c)) } })
+  assert.match(noId, /data-card="local\|a" aria-disabled="true"/, 'without its session id a bot chat has nothing to open')
 })
 
 test('git preview: a chip on cards on this Mac; a click opens Commits Mini\'s view under the card', () => {

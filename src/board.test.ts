@@ -104,7 +104,7 @@ test('without a way to show it here, a paired session opens on its own server\'s
   assert.equal((await board.open('nope')).ok, false)
 })
 
-test('an Orca Bot or chat is not sent to terminal commands; it says where to open it', async () => {
+test('an Orca Bot\'s chat opens through orca bot chats open; another chat says where to open it', async () => {
   const chatOf = (pane: string) => agent({ pane, state: 'working', address: `orca_session_id:${pane}` })
   const cli = fakeCli({
     environments: [],
@@ -121,9 +121,29 @@ test('an Orca Bot or chat is not sent to terminal commands; it says where to ope
   assert.equal(lead.bot, 'Lead')
   assert.equal(lead.canOpen, false)
   const before = cli.calls.length
-  assert.deepEqual(await board.open('local|lead-chat'), { ok: false, message: "Lead is an Orca Bot. The board can't open bots yet; open it from Bots in Orca's sidebar." })
+  assert.deepEqual(await board.open('local|lead-chat'), { ok: true })
+  assert.deepEqual(cli.calls.at(-1), ['bot', 'chats', 'open', 'lead-chat', '--bot', 'Lead', '--focus'])
   assert.deepEqual(await board.open('local|plain-chat'), { ok: false, message: "The board can't open Orca chats yet. Open it from Orca's sidebar: proj › notes." })
   assert.ok(!cli.calls.slice(before).some((c) => c[0] === 'terminal' && c[1] === 'switch'), 'no terminal command was tried')
+})
+
+test('a bot chat Orca cannot show (not one of its chats, or not focused) says where to open it', async () => {
+  const chatOf = (pane: string) => agent({ pane, state: 'done', address: `orca_session_id:${pane}` })
+  const listed = () =>
+    ps([
+      worktree({ id: 'lead', repo: 'Bots', name: 'Lead', kind: 'folder-workspace', bot: 'Lead', agents: [chatOf('gone-chat')] }),
+      worktree({ id: 'job', repo: 'Bots', name: 'Job', kind: 'folder-workspace', bot: 'Lead', agents: [chatOf('hidden-chat')] })
+    ])
+  const cli = fakeCli({
+    environments: [],
+    ps: { local: listed() },
+    botOpen: (args) => (args[3] === 'gone-chat' ? { ok: false, result: null, error: { code: 'invalid_argument', message: 'Lead has no chat gone-chat.' } } : ok({ focused: false }))
+  })
+  const { board } = setup(cli)
+  await board.snapshotFor({})
+  const refused = { ok: false, message: "Orca could not open this chat of Lead. Open it from Bots in Orca's sidebar." }
+  assert.deepEqual(await board.open('local|gone-chat'), refused)
+  assert.deepEqual(await board.open('local|hidden-chat'), refused)
 })
 
 test('Orca\'s long errors are cut to their first sentence', () => {

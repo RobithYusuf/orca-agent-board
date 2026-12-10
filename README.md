@@ -213,7 +213,7 @@ Agent Board is a trusted-worker plugin: its worker is a Node process on your mac
 | Writes | Its own reading: time, cores, CPU busy and memory counts, every 5 seconds. Numbers only: no names, paths or sessions | One line in its own plugin log, which Orca keeps short |
 | Reads | The reading a paired server's own Agent Board or Fleet Monitor wrote | `orca plugin list`, `orca plugin logs`, each with `--environment` |
 | Reads | Git state of workspaces on this Mac | `git status`, `diff`, `log`, `diff-tree`, `for-each-ref`, `worktree list`, and untracked files inside the workspace |
-| On a click | Show a session, open a diff tab | `orca terminal switch`, `orca file diff` |
+| On a click | Show a session, a bot's chat, open a diff tab | `orca terminal switch`, `orca bot chats open <chat> --bot <name> --focus`, `orca file diff` |
 | On a click | A new agent in the workspace of a session that has ended | `orca agent launch --agent <its kind> --worktree <its workspace> --focus`, never with a prompt |
 | On a click | Stage or unstage | `git add -A -- <paths>`, `git restore --staged -- <paths>`, `git rm --cached -r -q -- <paths>` |
 | Opt-in | Workspace board status | `orca worktree set --workspace-status` |
@@ -247,7 +247,7 @@ GitHub has no link that stars a repository, so when the GitHub CLI (`gh`) is ins
 
 - **Paired servers**: cards, status, RAM pressure, load average and opening sessions work with nothing installed there. Measured CPU and RAM in use need Agent Board (or Fleet Monitor) on the server; RAM in use is read on a Mac only. The git preview needs the machine's own files, so it exists for this Mac only.
 - **Opening a paired session**: Orca decides where it shows. While Orca's window is open on that server, the session shows there and not on this Mac.
-- **Orca Bots and chats** have no terminal that Orca's CLI can show. Their cards say where to find them in Orca's sidebar.
+- **Orca chats** that belong to no bot have no command that shows them. Their cards say where to find them in Orca's sidebar. A bot's chat opens through `orca bot chats open`.
 - **The wide view tab** is a file tab, the only kind of centre tab a plugin can add. Orca creates an empty `untitled.agentboard` in the active workspace and shows that name and path on the tab; a plugin cannot change either. To keep the file out of `git status` everywhere, add `*.agentboard` to your global gitignore (`~/.config/git/ignore`).
 - Built and tested on macOS. Other platforms are untested.
 

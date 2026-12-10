@@ -9,7 +9,7 @@ import { DEVICE_COLORS, prettyHostName, hasAddresslessAgents, parseAsleep, probe
 import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead, listPlugins, pluginLogs } from './cli'
 import type { MacMemory } from './mac-memory'
 import type { StarSource } from './star'
-import { launchAgent, listTerminals, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
+import { launchAgent, listTerminals, openBotChat, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
 import { linkHost, parseRuns, parseWorkers, type Orchestration } from './runs'
 import { visibleTerminalsOf } from './cli'
 import { texts } from './i18n'
@@ -836,7 +836,7 @@ export function createBoard(deps: BoardDeps) {
     const t = texts(config?.language)
     if (!host || !terminal) {
       const card = orderedHosts().flatMap((h) => h.read?.cards ?? []).find((c) => c.key === cardKey)
-      if (card?.bot) return { ok: false, message: t.botNoOpen(card.bot) }
+      if (card?.bot) return openBot(card)
       if (card?.chat) return { ok: false, message: t.chatNoOpen(placeOf(card)) }
       return { ok: false, message: t.noTerminal }
     }
@@ -886,6 +886,22 @@ export function createBoard(deps: BoardDeps) {
   /** "Bots › Lead": where a session sits in Orca's sidebar. */
   function placeOf(card: Card): string {
     return [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ')
+  }
+
+  /** A bot's chat: Orca's own `bot chats open --focus` makes it the active tab in its window. */
+  async function openBot(card: Card): Promise<{ ok: boolean; message?: string }> {
+    const t = texts(config?.language)
+    const host = hosts.get(card.hostKey)
+    const name = card.bot ?? ''
+    if (!host || !card.sessionId) return { ok: false, message: t.botNoOpen(name) }
+    if (host.state === 'offline') return { ok: false, message: t.deviceOffline }
+    const answer = await openBotChat(run, name, card.sessionId, host.environment).catch(() => null)
+    if (!answer?.ok) return { ok: false, message: t.botNoOpen(name) }
+    // Orca answers focused: false when it gave the chat its tab but could not show it in a window.
+    if ((answer.result as { focused?: unknown } | null)?.focused !== true) return { ok: false, message: t.botNoOpen(name) }
+    if (!host.environment) return opened(card.key)
+    const label = hostInfos(config ?? normalizeConfig(null)).find((h) => h.key === host.key)?.label ?? host.name
+    return { ok: true, message: t.openedPaired(label) }
   }
 
   function opened(cardKey: string): { ok: true } {

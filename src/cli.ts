@@ -40,7 +40,8 @@ const ALLOWED = [
   'terminal switch',
   'worktree set',
   'file diff',
-  'agent launch'
+  'agent launch',
+  'bot chats'
 ]
 
 export function cliCandidates(home = homedir(), platform = process.platform): string[] {
@@ -64,6 +65,15 @@ export function assertAllowed(args: readonly string[]): void {
     const allowed = new Set(['--worktree', '--workspace-status', '--environment', '--json'])
     for (const flag of flags) {
       if (!allowed.has(flag)) throw new Error(`Agent Board does not pass ${flag} to orca worktree set`)
+    }
+  }
+  // A bot's chat shown in its tab: only `bot chats open`, never a message to it.
+  if (command === 'bot chats') {
+    if (args[2] !== 'open') throw new Error('Agent Board only runs orca bot chats open')
+    const flags = args.slice(3).filter((arg) => arg.startsWith('--'))
+    const allowed = new Set(['--bot', '--focus', '--environment', '--json'])
+    for (const flag of flags) {
+      if (!allowed.has(flag)) throw new Error(`Agent Board does not pass ${flag} to orca bot chats open`)
     }
   }
   // A new agent in a workspace, with no prompt: nothing is typed into any session.
@@ -124,6 +134,12 @@ export const listEnvironments = (run: CliRunner) => run(['environment', 'list'],
 
 export const readWorktrees = (run: CliRunner, environment: string | null) =>
   run(['worktree', 'ps', '--limit', '1000', ...envArgs(environment)], READ_TIMEOUT_MS)
+
+/** Shows one of a bot's chats as the active tab in Orca's window: `orca bot chats open --focus`. */
+export function openBotChat(run: CliRunner, bot: string, sessionId: string, environment: string | null) {
+  if (!SAFE_VALUE.test(bot) || !SAFE_VALUE.test(sessionId)) throw new Error('Unexpected bot chat')
+  return run(['bot', 'chats', 'open', sessionId, '--bot', bot, '--focus', ...envArgs(environment)], READ_TIMEOUT_MS)
+}
 
 export function switchTerminal(run: CliRunner, terminal: string, environment: string | null) {
   if (!SAFE_VALUE.test(terminal)) throw new Error('Unexpected terminal handle')

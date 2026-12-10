@@ -402,6 +402,11 @@ function gitPanel(card: Card, state: UiState): string {
 }
 
 /** A small RAM chip on a session card; a click opens its note. */
+/** Opens in Orca: a terminal, or a bot's chat (Orca's `bot chats open`). Other chats have no way in yet. */
+export function openable(card: Card): boolean {
+  return card.canOpen || Boolean(card.bot && card.sessionId)
+}
+
 /** A session Orca put to sleep: a moon in the card's right edge, under its chevron. */
 function sleepChip(card: Card): string {
   return card.sleeping ? `<span class="sleep-chip" role="img" aria-label="${esc(T.asleep)}" data-gx-tip="${esc(T.asleepTip)}">${icon('moon')}<span class="zz" aria-hidden="true">z<sup>z</sup></span></span>` : ''
@@ -804,7 +809,7 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
   const ref = chatRef(card, host)
   const copied = state.copied === ref
   return `<article class="${classes.filter(Boolean).join(' ')}" data-key="${esc(card.key)}">
-  <button type="button" class="card-main" data-action="open" data-card="${esc(card.key)}" ${card.canOpen ? '' : 'aria-disabled="true"'} ${opening ? 'aria-busy="true"' : ''} ${isHere ? 'aria-current="true"' : ''} data-gx-tip="${isHere ? T.youAreHere : card.sleeping ? T.wakeInOrca : card.canOpen ? T.openInOrca : card.bot ? T.botTip : card.chat ? T.chatTip : T.noTerminal}">
+  <button type="button" class="card-main" data-action="open" data-card="${esc(card.key)}" ${openable(card) ? '' : 'aria-disabled="true"'} ${opening ? 'aria-busy="true"' : ''} ${isHere ? 'aria-current="true"' : ''} data-gx-tip="${isHere ? T.youAreHere : card.sleeping ? T.wakeInOrca : openable(card) ? T.openInOrca : card.chat ? T.chatTip : T.noTerminal}">
     ${body}
   </button>
   <button type="button" class="expand" data-action="expand" data-card="${esc(card.key)}" aria-expanded="${open}" aria-label="${open ? T.hideDetails : T.showDetails}" data-gx-tip="${open ? T.hideDetails : T.showDetails}">${icon(open ? 'chevronDown' : 'chevronRight')}</button>
@@ -852,14 +857,14 @@ export function workspaceCard(item: WorkspaceItem, hosts: Map<string, HostInfo>,
   const meta = `${row.branch && !branchRepeats(row.branch, row.workspace, row.project) ? `<span class="branch">${esc(row.branch)}</span>` : ''}<span class="agent">board: ${esc(boardLabel(row.boardStatus))}</span>`
   const agentRows = agents
     .map(
-      (a) => `<li><button type="button" class="agent-row${isHereKey(state, a.key) ? ' is-here' : ''}" data-action="open" data-card="${esc(a.key)}" ${a.canOpen ? '' : 'aria-disabled="true"'} ${isHereKey(state, a.key) ? 'aria-current="true"' : ''}>${statusPill(a.column)}<span class="agent-title">${esc(a.title)}</span>${
+      (a) => `<li><button type="button" class="agent-row${isHereKey(state, a.key) ? ' is-here' : ''}" data-action="open" data-card="${esc(a.key)}" ${openable(a) ? '' : 'aria-disabled="true"'} ${isHereKey(state, a.key) ? 'aria-current="true"' : ''}>${statusPill(a.column)}<span class="agent-title">${esc(a.title)}</span>${
           state.opening === a.key ? openingNote() : state.opened === a.key ? openedNote() : `<span class="ago">${esc(ago(a.lastActiveAt, state.now))}</span>`
         }</button></li>`
     )
     .join('')
   const isHere = agents.some((a) => isHereKey(state, a.key))
   return `<article class="card${isHere ? ' is-here' : ''}" data-key="${esc(row.key)}">
-  <button type="button" class="card-main" data-action="open" data-card="${esc(lead?.key ?? '')}" ${lead?.canOpen ? '' : 'aria-disabled="true"'} data-gx-tip="${T.openMostUrgent}">
+  <button type="button" class="card-main" data-action="open" data-card="${esc(lead?.key ?? '')}" ${lead && openable(lead) ? '' : 'aria-disabled="true"'} data-gx-tip="${T.openMostUrgent}">
     ${cardHead(showStatus ? '' : `${projectIcon(agents[0]?.repoKey)}<span class="project-name">${esc(row.project)}</span>`, row.workspace, `<time class="ago" data-gx-tip="${esc(fullDate(row.lastActiveAt))}">${esc(ago(row.lastActiveAt, state.now))}</time>`)}
     <span class="card-msg">${esc(T.agentCount(agents.length, counts))}</span>
     <span class="card-meta">${showStatus ? statusPill(row.column) : ''}<span class="meta-text">${meta}</span>${deviceChip(host)}</span>
