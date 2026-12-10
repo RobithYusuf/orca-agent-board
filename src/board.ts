@@ -216,6 +216,8 @@ export function createBoard(deps: BoardDeps) {
   let focusAgain = false
   /** The workspace Orca's window shows, from its `workspace.changed` event; undefined until one came. */
   let shown: string | null | undefined
+  /** The workspace the last focus read looked at. */
+  let focusedWorktree: string | null | undefined
   let timer: ReturnType<typeof setInterval> | null = null
   let lock: Promise<unknown> = Promise.resolve()
   let starred = false
@@ -439,6 +441,8 @@ export function createBoard(deps: BoardDeps) {
         const read = readHost(host.key, answer.result, now(), waits, asleep)
         const linked = linkHost(host.key, read.cards, read.terminals, host.orchestration)
         host.read = { ...read, cards: linked.cards, runs: linked.runs }
+        // The first read, or one naming another workspace on screen: the green card follows now.
+        if (!host.environment && panelActive() && activeWorktreeOf(host.read) !== focusedWorktree) void refreshFocus()
         alertNewNeeds(host)
         refreshExtras(host)
         host.state = 'online'
@@ -462,10 +466,15 @@ export function createBoard(deps: BoardDeps) {
     return host.inflight
   }
 
-  /** The workspace this Mac's window shows: Orca's event when it names none or one the board knows, else `worktree ps`. */
+  /** The workspace this Mac's window shows: Orca's event when it names none or one the board knows, else `worktree ps`.
+   *  The event names a git workspace by its identity (`identity:wt2:local:…`) and a folder by its id (`folder:…`):
+   *  the same selectors `worktree ps` gives, kept per workspace. */
   function activeWorktreeOf(local: HostRead): string | null {
     if (shown === null) return null
-    if (shown !== undefined && local.selectors[`local|${shown}`] !== undefined) return shown
+    if (shown !== undefined) {
+      const key = local.selectors[`local|${shown}`] !== undefined ? `local|${shown}` : Object.keys(local.selectors).find((k) => local.selectors[k] === shown)
+      if (key) return key.slice('local|'.length)
+    }
     return local.activeWorktree
   }
 
@@ -479,6 +488,7 @@ export function createBoard(deps: BoardDeps) {
       const local = hosts.get('local')?.read
       if (!local) return
       const active = activeWorktreeOf(local)
+      focusedWorktree = active
       if (!active) {
         // This window shows no workspace of this Mac: a paired server's, or none. No card of this
         // Mac is where you are then. A card just opened from the board keeps its mark for the
@@ -830,7 +840,10 @@ export function createBoard(deps: BoardDeps) {
 
   async function snapshotFor(input: { watch?: boolean; fresh?: boolean; devices?: boolean }): Promise<Snapshot> {
     await loadConfig()
+    // A panel that just opened marks where you are with this answer, not at the next focus read.
+    const opening = input.watch && !panelActive()
     if (input.watch) panelSeenAt = now()
+    if (opening && hosts.get('local')?.read) await refreshFocus()
     if (input.watch && input.devices) devicesSeenAt = now()
     const neverRead = [...hosts.values()].some((h) => h.state === 'loading')
     if (input.fresh || neverRead || envReadAt === 0) {

@@ -188,10 +188,17 @@ test('Orca\'s workspace.changed moves the green card at once, to the workspace i
   assert.deepEqual(await here(), ['local|a'])
   const lastList = () => cli.calls.filter((c) => c[0] === 'terminal' && c[1] === 'list').at(-1)
   focus = 'term_x'
-  board.workspaceShown('w2')
-  await board.tick()
-  assert.deepEqual(lastList()?.slice(0, 4), ['terminal', 'list', '--worktree', 'id:w2'], 'the event, not worktree ps (still w1), names the workspace')
+  board.workspaceShown('identity:wt2:local:w2')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(lastList()?.slice(0, 4), ['terminal', 'list', '--worktree', 'id:w2'], 'Orca names a git workspace by its identity; worktree ps still says w1')
   assert.deepEqual(await here(), ['local|x'])
+  focus = 'term_a'
+  board.workspaceShown('w1')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(await here(), ['local|a'], 'a folder workspace comes by its own id')
+  focus = 'term_x'
+  board.workspaceShown('w2')
+  await new Promise((r) => setTimeout(r, 0))
   board.workspaceShown('w-unknown')
   focus = 'term_a'
   await board.tick()
@@ -232,7 +239,10 @@ test('where you are: the sessions on screen in Orca, or the card last opened fro
     t += 3000
     await board.tick()
   }
-  assert.deepEqual(await here(), [], 'not asked before the panel is open')
+  const focusReads = () => cli.calls.filter((c) => c[1] === 'list' && c.includes('--include-visual-layouts')).length
+  await board.tick()
+  assert.equal(focusReads(), 0, 'not asked before the panel is open')
+  assert.deepEqual(await here(), ['local|a'], 'the read made when the panel opens marks it at once')
   await step()
   assert.deepEqual(await here(), ['local|a'])
   await board.open('env-pro|r')
