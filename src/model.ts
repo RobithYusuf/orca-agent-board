@@ -98,6 +98,15 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
  * What the agent is doing or waits on. Orca's `programStatus` says it in words ("answer: Which
  * color?", "Inspecting agent fields"); a working agent without it falls back to its current tool.
  */
+/**
+ * Work left running after the agent answered: Orca lists it as "monitoring", or its main turn is
+ * done while it still works and says so.
+ */
+export function isBackground(agent: Json): boolean {
+  if (str(obj(agent.activity)?.status) === 'monitoring') return true
+  return str(agent.state) === 'working' && str(obj(agent.mainAgent)?.state) === 'done' && str(obj(agent.programStatus)?.state) === 'working'
+}
+
 export function agentActivity(agent: Json, column: Column): Pick<Card, 'activity' | 'activityKind'> {
   const status = obj(agent.programStatus)
   const message = oneLine(str(status?.message))
@@ -108,6 +117,9 @@ export function agentActivity(agent: Json, column: Column): Pick<Card, 'activity
     return { activity: clip(text, ACTIVITY_LIMIT), activityKind: kind }
   }
   if (column !== 'running' || str(agent.state) !== 'working') return { activity: '', activityKind: '' }
+  // Its own turn is over, yet it still works: Orca calls this "monitoring" (a background task
+  // runs). Claude says what in its status ("1 shell still running").
+  if (isBackground(agent)) return { activity: message && str(status?.state) === 'working' ? clip(message, ACTIVITY_LIMIT) : '', activityKind: 'background' }
   if (message && str(status?.state) === 'working') return { activity: clip(message, ACTIVITY_LIMIT), activityKind: 'tool' }
   const tool = str(agent.toolName)
   if (!tool) return { activity: '', activityKind: '' }

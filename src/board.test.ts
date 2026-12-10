@@ -104,14 +104,15 @@ test('without a way to show it here, a paired session opens on its own server\'s
   assert.equal((await board.open('nope')).ok, false)
 })
 
-test('an Orca Bot\'s chat opens through orca bot chats open; another chat says where to open it', async () => {
+test('an Orca Bot\'s chat opens through orca bot chats open; another chat opens its git workspace, or says where it is', async () => {
   const chatOf = (pane: string) => agent({ pane, state: 'working', address: `orca_session_id:${pane}` })
   const cli = fakeCli({
     environments: [],
     ps: {
       local: ps([
         worktree({ id: 'lead', repo: 'Bots', name: 'Lead', kind: 'folder-workspace', bot: 'Lead', agents: [chatOf('lead-chat')] }),
-        worktree({ id: 'w2', repo: 'proj', name: 'notes', agents: [chatOf('plain-chat')] })
+        worktree({ id: 'w2', repo: 'proj', name: 'notes', agents: [chatOf('plain-chat')] }),
+        worktree({ id: 'f3', repo: 'Folders', name: 'loose', kind: 'folder-workspace', agents: [chatOf('folder-chat')] })
       ])
     }
   })
@@ -123,7 +124,13 @@ test('an Orca Bot\'s chat opens through orca bot chats open; another chat says w
   const before = cli.calls.length
   assert.deepEqual(await board.open('local|lead-chat'), { ok: true })
   assert.deepEqual(cli.calls.at(-1), ['bot', 'chats', 'open', 'lead-chat', '--bot', 'Lead', '--focus'])
-  assert.deepEqual(await board.open('local|plain-chat'), { ok: false, message: "The board can't open Orca chats yet. Open it from Orca's sidebar: proj › notes." })
+  const opened = await board.open('local|plain-chat')
+  assert.equal(opened.ok, true)
+  assert.match(opened.message ?? '', /Opened its workspace/)
+  assert.deepEqual(cli.calls.at(-1), ['worktree', 'activate', '--worktree', 'identity:wt2:local:w2'])
+  const calls = cli.calls.length
+  assert.deepEqual(await board.open('local|folder-chat'), { ok: false, message: "The board can't open Orca chats yet. Open it from Orca's sidebar: Folders › loose." })
+  assert.equal(cli.calls.length, calls, "Orca's CLI cannot open a folder workspace: not tried")
   assert.ok(!cli.calls.slice(before).some((c) => c[0] === 'terminal' && c[1] === 'switch'), 'no terminal command was tried')
 })
 
@@ -144,6 +151,52 @@ test('a bot chat Orca cannot show (not one of its chats, or not focused) says wh
   const refused = { ok: false, message: "Orca could not open this chat of Lead. Open it from Bots in Orca's sidebar." }
   assert.deepEqual(await board.open('local|gone-chat'), refused)
   assert.deepEqual(await board.open('local|hidden-chat'), refused)
+})
+
+test("a bot's worker chat in a git workspace (not one of the bot's chats) opens that workspace", async () => {
+  const cli = fakeCli({
+    environments: [],
+    ps: { local: ps([worktree({ id: 'job', repo: 'mcp', name: 'split', bot: 'Lead', agents: [agent({ pane: 'worker', state: 'working', address: 'orca_session_id:worker' })] })]) },
+    botOpen: () => ({ ok: false, result: null, error: { code: 'invalid_argument', message: 'Lead has no chat worker.' } })
+  })
+  const { board } = setup(cli)
+  await board.snapshotFor({})
+  const answer = await board.open('local|worker')
+  assert.equal(answer.ok, true)
+  assert.deepEqual(cli.calls.slice(-2).map((c) => c.slice(0, 2).join(' ')), ['bot chats', 'worktree activate'])
+  assert.deepEqual(cli.calls.at(-1), ['worktree', 'activate', '--worktree', 'identity:wt2:local:job'])
+})
+
+test("Claude's setup page: Claude sessions on this Mac only", async () => {
+  const cli = fakeCli({
+    environments: [],
+    ps: { local: ps([worktree({ id: 'w1', agents: [agent({ pane: 'a', state: 'working' }), agent({ pane: 'b', state: 'working', agentType: 'codex' })] })]) }
+  })
+  const seen: string[] = []
+  const claude: BoardDeps['claude'] = {
+    setup: async (cwd) => {
+      seen.push(cwd)
+      return { workspace: cwd, project: cwd, model: null, effort: null, permissionMode: null, memory: [], instructions: [], mcp: [], skills: [], plugins: [], hooks: [] }
+    },
+    file: async () => ({ text: 'hi', truncated: false, modifiedAt: 5 }),
+    saveMemory: async (_cwd, id, _text, modifiedAt) => (modifiedAt === 5 ? { ok: true, modifiedAt: 6, size: 2 } : { ok: false, reason: 'changed' }),
+    deleteMemory: async (_cwd, id) => (id === 'm:MEMORY.md' ? { ok: false, reason: 'index' } : { ok: true, removedFromIndex: 1 })
+  }
+  const { board } = setup(cli, memoryStore(), undefined, undefined, { claude })
+  await board.snapshotFor({})
+  const answer = await board.claudeSetup('local|a')
+  assert.equal(answer.ok, true)
+  assert.deepEqual(seen, ['/work/w1'], "read in the session's own folder")
+  assert.deepEqual(await board.claudeSetup('local|b'), { ok: false, message: "This page shows Claude Code's setup; this session runs another agent." })
+  assert.deepEqual(await board.claudeFile('local|a', 'memory', 'm:x'), { ok: true, text: 'hi', truncated: false, modifiedAt: 5 })
+  assert.deepEqual(await board.claudeMemorySave('local|a', 'm:x.md', 'hi', 5), { ok: true, modifiedAt: 6, size: 2, message: 'Saved.' })
+  assert.deepEqual(await board.claudeMemorySave('local|a', 'm:x.md', 'hi', 4), { ok: false, message: 'This file changed since you opened it (Claude may have written it). Open it again, then edit.' })
+  assert.deepEqual(await board.claudeMemoryDelete('local|a', 'm:x.md'), { ok: true, message: 'Deleted x.md and its line in MEMORY.md.' })
+  assert.deepEqual(await board.claudeMemoryDelete('local|a', 'm:MEMORY.md'), { ok: false, message: 'MEMORY.md is the index; it can be edited, not deleted.' })
+  assert.equal((await board.claudeMemorySave('local|b', 'm:x.md', 'hi', 5)).ok, false, "another agent's session writes nothing")
+  const { board: bare } = setup(cli)
+  await bare.snapshotFor({})
+  assert.equal((await bare.claudeSetup('local|a')).ok, false, 'no reader: nothing is read')
 })
 
 test('Orca\'s long errors are cut to their first sentence', () => {

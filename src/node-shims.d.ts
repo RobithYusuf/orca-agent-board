@@ -17,15 +17,21 @@ declare module 'node:fs' {
 declare module 'node:fs/promises' {
   export interface FileInfo {
     size: number
+    mtimeMs: number
     ino: number
     dev: number
     isFile(): boolean
+    isDirectory(): boolean
     isSymbolicLink(): boolean
   }
   export function lstat(path: string): Promise<FileInfo>
   export function stat(path: string): Promise<FileInfo>
   export function open(path: string, flags: number): Promise<{ stat(): Promise<FileInfo>; readFile(): Promise<Uint8Array>; close(): Promise<void> }>
   export function readFile(path: string): Promise<Uint8Array>
+  export function readdir(path: string): Promise<string[]>
+  export function writeFile(path: string, data: string, options?: { flag?: string; mode?: number }): Promise<void>
+  export function rename(from: string, to: string): Promise<void>
+  export function unlink(path: string): Promise<void>
   export function readlink(path: string): Promise<string>
   export function realpath(path: string): Promise<string>
 }
@@ -50,10 +56,16 @@ declare module 'node:fs' {
   export function mkdtempSync(prefix: string): string
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
   export function writeFileSync(path: string, data: string): void
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): void
+  export function readFileSync(path: string, encoding: 'utf8'): string
+  export function symlinkSync(target: string, path: string): void
 }
 declare module 'node:os' {
   export function tmpdir(): string
 }
 declare module 'node:path' {
   export function join(...parts: string[]): string
+  export function dirname(path: string): string
+  export function isAbsolute(path: string): boolean
+  export function resolve(...parts: string[]): string
 }

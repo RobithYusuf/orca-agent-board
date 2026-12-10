@@ -122,7 +122,8 @@ export interface Card {
    * on, or what a working agent is doing (a command's own description, else the tool and its input).
    */
   activity: string
-  activityKind: 'question' | 'permission' | 'tool' | ''
+  /** `background`: the agent has answered, and work it started (a shell, a subagent) still runs. */
+  activityKind: 'question' | 'permission' | 'tool' | 'background' | ''
 }
 
 /** An orchestration run, for the tree's group headings. */
@@ -354,6 +355,48 @@ export interface Snapshot {
   star: { cli: boolean; done: boolean }
 }
 
+/** Claude Code's own setup for one workspace on this Mac, as its files say (src/claude-setup.ts). */
+export type McpScope = 'user' | 'local' | 'project' | 'plugin'
+export type McpState = 'on' | 'off' | 'ask'
+export type SettingSource = 'user' | 'project' | 'local'
+
+export interface SetupFile {
+  /** Stable within one read: the panel asks for a file's text by it. */
+  id: string
+  title: string
+  description: string
+  /** Where it sits, home folder written as ~. */
+  where: string
+  size: number
+  /** When the file last changed (ms). */
+  modifiedAt: number
+  /** A memory's type from its front matter (user, feedback, project, reference), or ''. */
+  kind: string
+}
+export interface SetupMcp { name: string; scope: McpScope; transport: string; state: McpState; plugin?: string }
+export interface SetupSkill { name: string; description: string; source: 'personal' | 'project' | 'plugin'; plugin?: string }
+export interface SetupPlugin { name: string; marketplace: string; on: boolean; installed: boolean; skills: number; mcp: number; hooks: number }
+export interface SetupHook { event: string; count: number; source: SettingSource | 'plugin'; plugin?: string }
+export interface SetupValue { value: string; source: SettingSource }
+
+export interface ClaudeSetup {
+  /** The folder the session works in. */
+  workspace: string
+  /** The folder Claude files memory and project settings under: a git worktree's main checkout. */
+  project: string
+  model: SetupValue | null
+  effort: SetupValue | null
+  permissionMode: SetupValue | null
+  memory: SetupFile[]
+  instructions: SetupFile[]
+  mcp: SetupMcp[]
+  skills: SetupSkill[]
+  plugins: SetupPlugin[]
+  hooks: SetupHook[]
+}
+
+export type ClaudeFileKind = 'memory' | 'instructions'
+
 declare module 'orca' {
   interface PluginRequests {
     /** The current board; `watch` marks the panel as open so paired servers are read faster. */
@@ -374,6 +417,12 @@ declare module 'orca' {
     'board.diff': { input: { cardKey: string; path: string; staged: boolean }; output: { ok: boolean; message?: string } }
     /** Stars this plugin's repository with the person's GitHub CLI. Only ever sent by a press on the footer link. */
     'board.star': { output: { ok: boolean } }
+    'board.claudeSetup': { input: { cardKey: string }; output: { ok: true; setup: ClaudeSetup } | { ok: false; message: string } }
+    'board.claudeFile': { input: { cardKey: string; kind: ClaudeFileKind; id: string }; output: { ok: true; text: string; truncated: boolean; modifiedAt: number } | { ok: false; message: string } }
+    /** Saves a memory file edited in the panel; `modifiedAt` is the date it had when read, so a newer one is not overwritten. */
+    'board.claudeMemorySave': { input: { cardKey: string; id: string; text: string; modifiedAt: number }; output: { ok: true; modifiedAt: number; size: number; message: string } | { ok: false; message: string } }
+    /** Deletes a memory file (never MEMORY.md) and its line in MEMORY.md. */
+    'board.claudeMemoryDelete': { input: { cardKey: string; id: string }; output: { ok: boolean; message: string } }
     'config.set': { input: { config: BoardConfig }; output: Snapshot }
     /** What "Rapikan board" would change, without changing anything. */
     'sync.preview': { output: { changes: SyncChange[] } }

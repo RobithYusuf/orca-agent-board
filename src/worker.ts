@@ -8,6 +8,7 @@ import { createGitFiles, createGitIndexRunner, createGitRunner } from './git'
 import { createMacMemoryReader } from './mac-memory'
 import { localLabelFromCpu } from './model'
 import { createStar } from './star'
+import { deleteClaudeMemory, readClaudeFile, readClaudeSetup, saveClaudeMemory } from './claude-setup'
 import { createCpuSampler } from './cpu'
 import { BEACON_INTERVAL_MS, createBeaconWriter } from './beacon'
 import type { BoardConfig } from './protocol'
@@ -48,7 +49,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     notify: (title, body) => {
       orca.host.call('notifications.show', { title, body }).catch((error: unknown) => orca.log(`notification failed: ${(error as Error).message}`))
     },
-    ...(runnerForTests ? {} : { macMemory: createMacMemoryReader(), git: createGitRunner(), gitFiles: createGitFiles(), gitIndex: createGitIndexRunner(), star: createStar(), cpu: beacon!.cpu })
+    ...(runnerForTests ? {} : { macMemory: createMacMemoryReader(), git: createGitRunner(), gitFiles: createGitFiles(), gitIndex: createGitIndexRunner(), star: createStar(), cpu: beacon!.cpu, claude: {
+        setup: (cwd) => readClaudeSetup(cwd),
+        file: (cwd, kind, id) => readClaudeFile(cwd, kind, id),
+        saveMemory: (cwd, id, body, modifiedAt) => saveClaudeMemory(cwd, id, body, modifiedAt),
+        deleteMemory: (cwd, id) => deleteClaudeMemory(cwd, id)
+      }
+    })
   })
   current = board
 
@@ -76,6 +83,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
   orca.panels.handle('board.star', bounded(() => board.star()))
+  orca.panels.handle('board.claudeSetup', bounded(({ cardKey }) => board.claudeSetup(text(cardKey))))
+  orca.panels.handle('board.claudeFile', bounded(({ cardKey, kind, id }) =>
+      kind === 'memory' || kind === 'instructions' ? board.claudeFile(text(cardKey), kind, text(id)) : { ok: false as const, message: 'unknown file kind' }
+    )
+  )
+  orca.panels.handle('board.claudeMemorySave', bounded(({ cardKey, id, text: body, modifiedAt }) =>
+      typeof body === 'string' && typeof modifiedAt === 'number' ? board.claudeMemorySave(text(cardKey), text(id), body, modifiedAt) : { ok: false as const, message: 'bad request' }
+    )
+  )
+  orca.panels.handle('board.claudeMemoryDelete', bounded(({ cardKey, id }) => board.claudeMemoryDelete(text(cardKey), text(id))))
   orca.panels.handle('config.set', bounded(({ config }) => board.setConfig(config as BoardConfig)))
   orca.panels.handle('sync.preview', bounded(() => board.syncPreview()))
   orca.panels.handle('sync.apply', bounded(({ workspaceKeys }) => board.syncApply(stringList(workspaceKeys) ?? [])))

@@ -41,7 +41,8 @@ const ALLOWED = [
   'worktree set',
   'file diff',
   'agent launch',
-  'bot chats'
+  'bot chats',
+  'worktree activate'
 ]
 
 export function cliCandidates(home = homedir(), platform = process.platform): string[] {
@@ -65,6 +66,13 @@ export function assertAllowed(args: readonly string[]): void {
     const allowed = new Set(['--worktree', '--workspace-status', '--environment', '--json'])
     for (const flag of flags) {
       if (!allowed.has(flag)) throw new Error(`Agent Board does not pass ${flag} to orca worktree set`)
+    }
+  }
+  // A chat's workspace shown in Orca's window, as a click in the sidebar does: nothing else.
+  if (command === 'worktree activate') {
+    const flags = args.slice(2).filter((arg) => arg.startsWith('--'))
+    for (const flag of flags) {
+      if (flag !== '--worktree' && flag !== '--json') throw new Error(`Agent Board does not pass ${flag} to orca worktree activate`)
     }
   }
   // A bot's chat shown in its tab: only `bot chats open`, never a message to it.
@@ -136,6 +144,12 @@ export const readWorktrees = (run: CliRunner, environment: string | null) =>
   run(['worktree', 'ps', '--limit', '1000', ...envArgs(environment)], READ_TIMEOUT_MS)
 
 /** Shows one of a bot's chats as the active tab in Orca's window: `orca bot chats open --focus`. */
+/** Shows a git workspace of this Mac in Orca's window, as a click in the sidebar does. Orca cannot do this for a folder workspace. */
+export function activateWorkspace(run: CliRunner, selector: string) {
+  if (!SAFE_VALUE.test(selector) || selector.startsWith('folder:')) throw new Error('Unexpected workspace')
+  return run(['worktree', 'activate', '--worktree', selector], READ_TIMEOUT_MS)
+}
+
 export function openBotChat(run: CliRunner, bot: string, sessionId: string, environment: string | null) {
   if (!SAFE_VALUE.test(bot) || !SAFE_VALUE.test(sessionId)) throw new Error('Unexpected bot chat')
   return run(['bot', 'chats', 'open', sessionId, '--bot', bot, '--focus', ...envArgs(environment)], READ_TIMEOUT_MS)

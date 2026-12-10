@@ -140,6 +140,10 @@ select, input[type="text"] {
 .col-running { --col: var(--status-running); }
 .col-stale { --col: var(--status-stale); }
 .col-done { --col: var(--status-done); }
+.pick-needs { --col: var(--status-needs); }
+.pick-running { --col: var(--status-running); }
+.pick-stale { --col: var(--status-stale); }
+.pick-done { --col: var(--status-done); }
 .column.is-empty .column-head { opacity: .55; margin-bottom: 0; }
 .column-body { display: grid; gap: 6px; }
 .col-done .column-body { --done-columns: 1; }
@@ -151,7 +155,7 @@ select, input[type="text"] {
    each scroll on their own; what is done below, a list across the whole width. Below 760px the
    columns would be too narrow to read, so they stay stacked. */
 @container board (min-width: 760px) {
-  .columns { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 16px; align-items: start; }
+  .columns { grid-template-columns: repeat(var(--live-columns, 3), minmax(0, 1fr)); gap: 22px 16px; align-items: start; }
   .column { min-width: 0; }
   .col-done { grid-column: 1 / -1; }
   .column:not(.col-done) .column-body { max-height: 56vh; overflow-y: auto; padding-right: 2px; }
@@ -207,6 +211,8 @@ select, input[type="text"] {
 .ask-kind { font-weight: 600; color: color-mix(in srgb, var(--status-needs) 80%, var(--orca-foreground)); }
 .card-doing { color: var(--orca-muted-foreground); }
 .card-doing .icon { width: 12px; height: 12px; flex: none; opacity: .7; }
+.card-doing.is-background .icon { color: var(--status-running); opacity: 1; }
+.bg-kind { font-weight: 600; color: color-mix(in srgb, var(--status-running) 80%, var(--orca-foreground)); }
 .ask-text, .doing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ago.is-waiting { color: color-mix(in srgb, var(--status-needs) 80%, var(--orca-foreground)); font-weight: 500; }
 .card.is-offline::before { opacity: .5; }
@@ -294,8 +300,19 @@ select, input[type="text"] {
 .copy-ref:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .copy-ref.is-copied { color: var(--status-done); }
 .copy-ref .icon { width: 13px; height: 13px; }
+/* Claude's setup: below the copy button, in the same column, while hovered. */
+.setup-btn {
+  position: absolute; top: 47px; right: 6px; display: grid; place-items: center; width: 20px; height: 20px;
+  border: 0; border-radius: calc(var(--radius) - 3px); background: transparent; color: var(--orca-muted-foreground);
+  opacity: 0; pointer-events: none;
+}
+.card:hover .setup-btn, .setup-btn:focus-visible { opacity: 1; pointer-events: auto; }
+.setup-btn:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.setup-btn .icon { width: 12px; height: 12px; }
 /* A finished card is too short for a second icon there: the button takes the time's place while shown. */
 .card.is-compact .copy-ref { top: 5px; right: 28px; }
+.card.is-compact .setup-btn { top: 5px; right: 50px; }
+.card.is-compact:has(.setup-btn:focus-visible) .card-top :is(.ago, .open-note) { visibility: hidden; }
 /* The copy button takes the corner of a compact card: its time, or its "Opening…"/"opened" note, steps aside. */
 .card.is-compact:hover .card-top :is(.ago, .open-note), .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .card-top :is(.ago, .open-note),
 .col-done .card.is-compact:hover :is(.ago, .open-note), .col-done .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) :is(.ago, .open-note) { visibility: hidden; }
@@ -342,40 +359,54 @@ select, input[type="text"] {
 .kids .icon { width: 12px; height: 12px; }
 .tree-hint { margin: 0 0 8px; }
 .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
-.tree { display: grid; gap: 6px; padding: 2px 0 8px 20px; }
+.tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 2px 0 8px 20px; }
+/* A card's longest line must not widen the tree past the panel: it is cut with an ellipsis. */
+.tree li, .groups > .group { min-width: 0; }
 .tree { --line: color-mix(in srgb, var(--orca-foreground) 24%, var(--orca-border)); }
 
-/* Narrow sidebar: indented, with an elbow from the trunk to each worker. */
-@container board (max-width: 639px) {
-  .tree ul { margin-left: 12px; }
-  .tree ul > li { position: relative; padding: 6px 0 0 16px; }
-  .tree ul > li::before {
-    content: ""; position: absolute; left: 0; top: 0; width: 13px; height: 22px;
-    border-left: 1.5px solid var(--line); border-bottom: 1.5px solid var(--line); border-bottom-left-radius: 7px;
-  }
-  .tree ul > li:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1.5px solid var(--line); }
+/* Workers hang under the agent that started them, indented, an elbow from the trunk to each one,
+   as Orca's own sidebar draws them. Any number of workers, and workers of workers, stay in view:
+   nothing scrolls sideways. */
+.tree ul { margin-left: 12px; }
+.tree ul > li { position: relative; padding: 6px 0 0 16px; }
+.tree ul > li::before {
+  content: ""; position: absolute; left: 0; top: 0; width: 13px; height: 22px;
+  border-left: 1.5px solid var(--line); border-bottom: 1.5px solid var(--line); border-bottom-left-radius: 7px;
 }
+.tree ul > li:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1.5px solid var(--line); }
 
-/* Wide sidebar: an org chart. The coordinator sits centred above a bar, each worker hangs below
-   it; a chart wider than the sidebar scrolls sideways. Single agents sit in a grid. */
+/* Wide: agents on their own sit in a grid; a tree takes a whole row, its cards wide enough to read. */
 @container board (min-width: 640px) {
-  .tree { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
-  .tree > li { flex: 0 0 250px; }
-  .tree > li.has-kids { flex-basis: 100%; overflow-x: auto; padding-bottom: 4px; }
-  .tree li.has-kids > .card { width: 250px; margin: 0 auto; }
-  .tree li.has-kids > ul { display: flex; justify-content: center; position: relative; padding-top: 16px; width: max-content; min-width: 100%; }
-  .tree li.has-kids > ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 16px; border-left: 1.5px solid var(--line); }
-  .tree ul > li { position: relative; padding: 16px 5px 0; flex: none; }
-  .tree ul > li > .card { width: 230px; }
-  .tree ul > li::before, .tree ul > li::after { content: ""; position: absolute; top: 0; width: 50%; height: 16px; border-top: 1.5px solid var(--line); }
-  .tree ul > li::before { right: 50%; }
-  .tree ul > li::after { left: 50%; border-left: 1.5px solid var(--line); }
-  .tree ul > li:first-child::before, .tree ul > li:last-child::after { border-top: 0; }
-  .tree ul > li:last-child::before { border-right: 1.5px solid var(--line); border-top-right-radius: 7px; }
-  .tree ul > li:last-child::after { border-left: 0; }
-  .tree ul > li:first-child::after { border-top-left-radius: 7px; }
-  .tree ul > li:only-child { padding-top: 0; }
-  .tree ul > li:only-child::before, .tree ul > li:only-child::after { display: none; }
+  .tree { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; align-items: start; }
+  .tree > li.has-kids { grid-column: 1 / -1; }
+  .tree > li.has-kids .card { max-width: 560px; }
+
+  /* View → Tree → Chart: the coordinator centred above a bar, each worker hanging below it. A chart
+     wider than the panel scrolls sideways, with a scrollbar that shows. */
+  .tree-chart-scroll { overflow-x: auto; padding-bottom: 6px; }
+  .tree-chart-scroll::-webkit-scrollbar { height: 10px; }
+  .tree-chart-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--orca-foreground) 18%, transparent) content-box; border: 3px solid transparent; border-radius: 10px; }
+  .tree-chart-scroll::-webkit-scrollbar-track { background: transparent; }
+  .tree-chart { display: flex; flex-direction: column; align-items: center; width: max-content; min-width: 100%; }
+  .tree.is-chart > li.has-kids .card { max-width: none; }
+  .tree-chart > .card { width: 260px; }
+  .tree.is-chart ul { margin-left: 0; }
+  .tree-chart > ul, .tree.is-chart li.has-kids > ul { display: flex; justify-content: center; position: relative; padding-top: 16px; }
+  .tree-chart > ul::before, .tree.is-chart li.has-kids > ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 16px; border-left: 1.5px solid var(--line); }
+  .tree.is-chart ul > li { position: relative; display: flex; flex-direction: column; align-items: center; padding: 16px 5px 0; flex: none; }
+  .tree.is-chart ul > li > .card { width: 240px; }
+  .tree.is-chart ul > li::before, .tree.is-chart ul > li::after {
+    content: ""; position: absolute; top: 0; bottom: auto; left: auto; right: auto; width: 50%; height: 16px;
+    border: 0; border-top: 1.5px solid var(--line); border-radius: 0;
+  }
+  .tree.is-chart ul > li::before { right: 50%; }
+  .tree.is-chart ul > li::after { left: 50%; border-left: 1.5px solid var(--line); }
+  .tree.is-chart ul > li:first-child::before, .tree.is-chart ul > li:last-child::after { border-top: 0; }
+  .tree.is-chart ul > li:last-child::before { border-right: 1.5px solid var(--line); border-top-right-radius: 7px; }
+  .tree.is-chart ul > li:last-child::after { border-left: 0; }
+  .tree.is-chart ul > li:first-child::after { border-top-left-radius: 7px; }
+  .tree.is-chart ul > li:only-child { padding-top: 0; }
+  .tree.is-chart ul > li:only-child::before, .tree.is-chart ul > li:only-child::after { display: none; }
 }
 
 /* ---- settings ---- */
@@ -412,6 +443,80 @@ select, input[type="text"] {
 
 .toggle-row { justify-content: space-between; align-items: flex-start; cursor: pointer; }
 .toggle-text { display: grid; gap: 3px; min-width: 0; }
+
+/* ---- Claude setup page: rows like the settings, each list one tap away ---- */
+.setup-bar { align-items: center; }
+.setup-head { display: grid; min-width: 0; flex: 1 1 0; line-height: 1.25; }
+.setup-bar > .icon-btn:last-child { margin-inline-start: auto; }
+.setup-head .crumb { font-size: 11px; color: var(--orca-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-head .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-path { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 4px 4px 10px; border: 1px solid var(--orca-border); border-radius: var(--radius); background: var(--orca-card); font-size: 11.5px; color: var(--orca-muted-foreground); }
+.setup-path .path-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--orca-font-mono, ui-monospace, monospace); }
+.setup-path .path-facts { flex: none; white-space: nowrap; }
+.setup-path .icon-btn { width: 22px; height: 22px; flex: none; }
+.setup-path .icon-btn .icon { width: 12px; height: 12px; }
+.setup-path .icon-btn.is-copied { color: var(--status-done); }
+.setup-lead { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--orca-accent) 55%, transparent); }
+.setup-lead p { margin: 0; line-height: 1.45; }
+.setup-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.setup-raw { justify-self: start; font-size: 11.5px; }
+.status-row { align-items: flex-start; }
+.status-picks { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.status-pick { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 1px solid var(--orca-border); border-radius: 999px; background: transparent; color: var(--orca-muted-foreground); font: inherit; font-size: 11.5px; cursor: pointer; }
+.status-pick:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--orca-foreground) 5%, transparent); }
+.status-pick[aria-pressed="true"] { color: var(--orca-foreground); border-color: color-mix(in srgb, var(--orca-foreground) 35%, var(--orca-border)); background: color-mix(in srgb, var(--orca-foreground) 8%, transparent); }
+.status-pick .count { font-variant-numeric: tabular-nums; opacity: .75; }
+.status-pick:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.setup-search { margin: 0; }
+.fold-title { display: flex; align-items: center; gap: 4px; justify-self: stretch; border: 0; background: transparent; padding: 0; font-family: inherit; line-height: inherit; cursor: pointer; text-align: start; }
+.fold-title > .icon { width: 12px; height: 12px; flex: none; }
+.fold-title .count { margin-inline-start: 2px; }
+.fold-title:hover { color: var(--orca-foreground); }
+.fold-title:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 2px; border-radius: 3px; }
+.setup-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.setup-actions .btn .icon { width: 12px; height: 12px; margin-inline-end: 4px; vertical-align: -2px; }
+.setup-actions .hint { margin: 0; }
+.setup-confirm { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--orca-destructive) 45%, var(--orca-border)); border-radius: var(--radius); }
+.setup-confirm p { margin: 0; }
+.btn.danger { color: var(--orca-destructive); border-color: color-mix(in srgb, var(--orca-destructive) 45%, var(--orca-border)); }
+.setup-editor { width: 100%; min-height: 360px; resize: vertical; padding: 10px 12px; border: 1px solid var(--orca-border); border-radius: var(--radius); background: var(--orca-card); color: inherit; font-family: var(--orca-font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; box-sizing: border-box; }
+.setup-editor:focus { outline: 2px solid color-mix(in srgb, var(--orca-ring, var(--orca-foreground)) 45%, transparent); outline-offset: 1px; }
+/* Markdown of a memory or CLAUDE.md file: quiet type, the author's own line breaks kept. */
+.md { display: grid; gap: 8px; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.md-p { margin: 0; }
+.md-h { font-weight: 600; margin-top: 6px; }
+.md-h1 { font-size: 14px; }
+.md-h2 { font-size: 13px; }
+.md-h3 { color: var(--orca-muted-foreground); text-transform: uppercase; letter-spacing: .03em; font-size: 11px; }
+.md-li { display: grid; grid-template-columns: 14px 1fr; gap: 2px; margin-inline-start: calc(var(--level, 0) * 14px); margin-top: -4px; }
+.md-mark { color: var(--orca-muted-foreground); text-align: center; }
+.md-quote { margin: 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--orca-border); color: var(--orca-muted-foreground); }
+.md-hr { border: 0; border-top: 1px solid var(--orca-border); margin: 4px 0; width: 100%; }
+.md code { font-family: var(--orca-font-mono, ui-monospace, monospace); font-size: 11.5px; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--orca-foreground) 8%, transparent); }
+.md-code { margin: 0; padding: 8px 10px; border-radius: calc(var(--radius) - 2px); background: color-mix(in srgb, var(--orca-foreground) 6%, transparent); white-space: pre-wrap; font-size: 11.5px; overflow-x: auto; }
+.md-link { color: var(--orca-primary, var(--orca-foreground)); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2px; }
+button.md-link { border: 0; background: transparent; padding: 0; font: inherit; cursor: pointer; text-align: start; }
+.md-table { overflow-x: auto; border: 1px solid var(--orca-border); border-radius: calc(var(--radius) - 2px); }
+.md-table table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.md-table th, .md-table td { padding: 5px 8px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--orca-border); }
+.md-table tr:last-child td { border-bottom: 0; }
+.md-table th { font-weight: 600; background: color-mix(in srgb, var(--orca-foreground) 5%, transparent); }
+.setup .toggle-text { flex: 1; }
+.setup-who { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--orca-border); border-radius: var(--radius); background: var(--orca-card); }
+.setup-who > svg, .setup-who > .agent-icon { width: 22px; height: 22px; flex: none; }
+.setup-who .hint, .setup .set-row .hint { margin: 0; overflow-wrap: anywhere; }
+.setup .row-value { margin-inline-start: auto; color: var(--orca-muted-foreground); font-size: 12px; white-space: nowrap; flex: none; }
+.setup > .hint, .setup-where { margin: 0 2px; }
+.nav-row { width: 100%; border: 0; background: transparent; text-align: start; color: inherit; font: inherit; cursor: pointer; }
+.nav-row:hover { background: var(--orca-accent); }
+.nav-row > .icon:last-child { width: 14px; height: 14px; color: var(--orca-muted-foreground); flex: none; }
+.set-group .nav-row + .nav-row, .set-group .set-row + .nav-row, .set-group .nav-row + .set-row { border-top: 1px solid var(--orca-border); }
+.hint.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.set-title .count { font-weight: 400; margin-inline-start: 4px; }
+.state-chip { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--orca-border); color: var(--orca-muted-foreground); }
+.state-chip.is-on { color: var(--status-done); border-color: color-mix(in srgb, var(--status-done) 45%, var(--orca-border)); }
+.state-chip.is-ask { color: var(--status-needs); border-color: color-mix(in srgb, var(--status-needs) 45%, var(--orca-border)); }
+.setup-text { margin: 0; padding: 10px 12px; border: 1px solid var(--orca-border); border-radius: var(--radius); background: var(--orca-card); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
 .toggle { appearance: none; -webkit-appearance: none; flex: none; width: 30px; height: 18px; margin: 1px 0 0; border-radius: 999px; background: var(--orca-input); position: relative; cursor: pointer; transition: background .15s ease; }
 .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--orca-background); box-shadow: 0 1px 2px rgb(0 0 0 / .25); transition: transform .15s ease; }
 .toggle:checked { background: var(--orca-primary); }

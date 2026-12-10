@@ -1,7 +1,8 @@
 // Pure rendering: UI state in, HTML string out. No DOM, no Orca, so it runs in tests as is.
 import { agentIcon } from './agent-icons'
-import type { Card, Column, GitSummary, HostInfo, HostSystem, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from '../src/protocol'
+import type { Card, ClaudeFileKind, ClaudeSetup, Column, GitSummary, HostInfo, HostSystem, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from '../src/protocol'
 import { renderGitPanel, type GitUi } from './git-view'
+import { markdownHtml, splitFrontMatter } from './markdown'
 import { COLUMNS, REPOSITORY } from '../src/protocol'
 import { agoText, durationText, texts, type Texts } from '../src/i18n'
 
@@ -22,6 +23,8 @@ export interface Prefs {
   hiddenProjects: string[]
   /** Orca Bots and chats left off the board. */
   hideBots: boolean
+  /** Only cards in these columns (Filter → Status); none picked shows all. */
+  statuses: Column[]
   /** Long diff lines wrap to the card's width (on), or stay one line and scroll sideways. */
   diffWrap: boolean
   /** The git preview's files in their folders. */
@@ -33,7 +36,13 @@ export interface Prefs {
   collapsed: string[]
   /** Tree groups opened or closed against their default (active groups open, finished ones closed). */
   treeToggled: string[]
+  /** The tree's shape: workers indented under their coordinator, or side by side below it (wide panels). */
+  treeStyle: TreeStyle
+  /** Groups closed on the Claude setup lists ("page:group"), kept for the next time they open. */
+  setupFolded: string[]
 }
+
+export type TreeStyle = 'indent' | 'chart'
 
 export type RamMode = 'pressure' | 'used'
 
@@ -54,12 +63,15 @@ export function normalizePrefs(stored: unknown): Prefs {
     showCleared: s.showCleared === true,
     hiddenProjects: prefStrings(s.hiddenProjects),
     hideBots: s.hideBots === true,
+    statuses: prefStrings(s.statuses).filter((c): c is Column => (COLUMNS as readonly string[]).includes(c)),
     diffWrap: s.diffWrap !== false,
     gitTree: s.gitTree === true,
     ramMode: s.ramMode === 'used' ? 'used' : 'pressure',
     pinDevices: s.pinDevices === true,
     collapsed: prefStrings(s.collapsed),
-    treeToggled: prefStrings(s.treeToggled)
+    treeToggled: prefStrings(s.treeToggled),
+    treeStyle: s.treeStyle === 'chart' ? 'chart' : 'indent',
+    setupFolded: prefStrings(s.setupFolded)
   }
 }
 
@@ -75,12 +87,15 @@ export const DEFAULT_PREFS: Prefs = {
   showCleared: false,
   hiddenProjects: [],
   hideBots: false,
+  statuses: [],
   diffWrap: true,
   gitTree: false,
   ramMode: 'pressure',
   pinDevices: false,
   collapsed: [],
-  treeToggled: []
+  treeToggled: [],
+  treeStyle: 'indent',
+  setupFolded: []
 }
 
 export type Popover = 'devices' | 'filter' | 'view' | null
@@ -92,11 +107,45 @@ export interface TidyState {
   batchId?: string
 }
 
+export type SetupPage = 'main' | 'memory' | 'instructions' | 'mcp' | 'skills' | 'plugins' | 'hooks'
+export interface SetupUi {
+  card: string
+  page: SetupPage
+  loading: boolean
+  data?: ClaudeSetup
+  error?: string
+  /** One memory or instruction file, open for reading. */
+  file?: {
+    kind: ClaudeFileKind
+    id: string
+    title: string
+    where: string
+    size?: number
+    modifiedAt?: number
+    loading: boolean
+    text?: string
+    truncated?: boolean
+    error?: string
+    raw?: boolean
+    /** A memory file open for editing: the text as typed so far. */
+    edit?: { draft: string; saving: boolean; error?: string } | null
+    /** Delete asked; waiting for its confirm. */
+    confirmDelete?: boolean
+    deleting?: boolean
+  } | null
+  /** What the last save or delete did, under the header. */
+  message?: string | null
+  /** Words typed in a list page's filter box. */
+  query?: string
+}
+
 export interface UiState {
   snapshot: Snapshot | null
   prefs: Prefs
   popover: Popover
   settings: boolean
+  /** Claude's setup page for a card's workspace, open in place of the board. */
+  setup?: SetupUi | null
   expanded: ReadonlySet<string>
   now: number
   error: string | null
@@ -151,6 +200,12 @@ function offerButton(state: UiState): string {
   return `<button type="button" class="btn small notice-action" data-action="start-agent" data-card="${esc(card.key)}" data-gx-tip="${esc(T.startAgentTip(agentName(card.agent), place))}" ${busy ? 'aria-busy="true" disabled' : ''}>${busy ? T.startingAgent : esc(T.startAgentHere)}</button>`
 }
 
+
+/** Claude's setup for the card's workspace: memory, skills, MCP and the rest. Claude sessions on this Mac only. */
+function setupButton(card: Card): string {
+  if (card.hostKey !== 'local' || card.agent !== 'claude') return ''
+  return `<button type="button" class="setup-btn" data-action="setup-open" data-card="${esc(card.key)}" aria-label="${esc(T.claudeSetup)}" data-gx-tip="${esc(T.claudeSetupTip)}">${icon('sliders')}</button>`
+}
 
 
 const label = (column: Column) => T.columns[column]
@@ -231,6 +286,8 @@ const ICON = {
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
   laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
@@ -244,6 +301,7 @@ const ICON = {
   ask: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5"/>',
   doing: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
+  background: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
   bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
@@ -278,14 +336,17 @@ export function matchesQuery(card: Card, query: string, hosts?: Map<string, Host
 /** A project picked in Filter shows even when hidden; otherwise hidden projects stay off the board. */
 const projectShown = (project: string, prefs: Prefs) => (prefs.project ? project === prefs.project : !prefs.hiddenProjects.includes(project))
 const botShown = (card: Card, prefs: Prefs) => !(prefs.hideBots && (card.bot || card.chat))
+/** Filter → Status: the columns picked, or every column when none is. */
+const statusShown = (column: Column | null, prefs: Prefs) => !prefs.statuses.length || (column !== null && prefs.statuses.includes(column))
 
 /** Cleared from Orca's list: hidden unless Filter shows them, or it is the session on screen now. */
 const listedOrHere = (card: Card, prefs: Prefs, snapshot: Snapshot) => prefs.showCleared || card.listed || snapshot.here.includes(card.key)
 
-export function visibleCards(snapshot: Snapshot, prefs: Prefs, query = ''): Card[] {
+export function visibleCards(snapshot: Snapshot, prefs: Prefs, query = '', byStatus = true): Card[] {
   const hosts = query ? hostMap(snapshot) : undefined
   return snapshot.cards.filter(
     (c) =>
+      (!byStatus || statusShown(c.column, prefs)) &&
       listedOrHere(c, prefs, snapshot) &&
       !prefs.hostsOff.includes(c.hostKey) &&
       projectShown(c.project, prefs) &&
@@ -315,7 +376,7 @@ export function workspaceItems(snapshot: Snapshot, prefs: Prefs, query = ''): Wo
     byWorkspace.set(card.workspaceKey, list)
   }
   return snapshot.workspaces
-    .filter((row) => !prefs.hostsOff.includes(row.hostKey) && projectShown(row.project, prefs))
+    .filter((row) => !prefs.hostsOff.includes(row.hostKey) && projectShown(row.project, prefs) && statusShown(row.column, prefs))
     .map((row) => ({ row, agents: sortCards((byWorkspace.get(row.key) ?? []).filter((a) => botShown(a, prefs))) }))
     .filter((item) => item.agents.some((a) => listedOrHere(a, prefs, snapshot) && matchesQuery(a, query, hosts)))
     .sort((a, b) => rank(a.row.column) - rank(b.row.column) || b.row.lastActiveAt - a.row.lastActiveAt)
@@ -326,7 +387,7 @@ export function filtersActive(prefs: Prefs): boolean {
 }
 
 /** The filters that live behind the Filter icon (devices have their own). */
-const otherFiltersActive = (prefs: Prefs) => prefs.project !== '' || prefs.showCleared || prefs.hiddenProjects.length > 0 || prefs.hideBots
+const otherFiltersActive = (prefs: Prefs) => prefs.project !== '' || prefs.showCleared || prefs.hiddenProjects.length > 0 || prefs.hideBots || prefs.statuses.length > 0
 
 export function projectsOf(snapshot: Snapshot): string[] {
   return [...new Set(snapshot.cards.map((c) => c.project))].sort((a, b) => a.localeCompare(b))
@@ -763,6 +824,9 @@ export function cardLine(card: Card): string {
     const permission = card.activityKind === 'permission'
     return `<span class="card-ask" data-gx-tip="${esc(card.activity)}">${icon(permission ? 'key' : 'ask')}<span class="ask-text"><span class="ask-kind">${permission ? T.ask.permission : T.ask.question}</span> ${esc(card.activity)}</span></span>`
   }
+  if (card.activityKind === 'background' && card.column === 'running') {
+    return `<span class="card-doing is-background" data-gx-tip="${esc(T.backgroundTip)}">${icon('background')}<span class="doing-text"><span class="bg-kind">${T.background}</span>${card.activity ? ` ${esc(card.activity)}` : ''}</span></span>`
+  }
   if (card.activity && card.column === 'running') {
     return `<span class="card-doing" data-gx-tip="${esc(card.activity)}">${icon('doing')}<span class="doing-text">${esc(card.activity)}</span></span>`
   }
@@ -817,6 +881,7 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
   </button>
   <button type="button" class="expand" data-action="expand" data-card="${esc(card.key)}" aria-expanded="${open}" aria-label="${open ? T.hideDetails : T.showDetails}" data-gx-tip="${open ? T.hideDetails : T.showDetails}">${icon(open ? 'chevronDown' : 'chevronRight')}</button>
   ${sleepChip(card)}${endedChip(card)}
+  ${setupButton(card)}
   <button type="button" class="copy-ref${copied ? ' is-copied' : ''}" data-action="copy-text" data-text="${esc(ref)}" data-label="${esc(card.title)}" aria-label="${esc(T.copyForChat)}" data-gx-tip="${esc(copied ? T.copied : T.copyForChat)}">${icon(copied ? 'check' : 'copy')}</button>
   ${state.tip === card.key ? ramTip(card, host) : ''}
   ${gitPanel(card, state)}
@@ -903,7 +968,10 @@ function entries(snapshot: Snapshot, state: UiState, showStatus: boolean): Entry
 }
 
 function columnsView(list: Entry[], state: UiState): string {
-  return `<div class="columns">${COLUMNS.map((column) => {
+  const shownColumns = state.prefs.statuses.length ? COLUMNS.filter((c) => state.prefs.statuses.includes(c)) : COLUMNS
+  // Wide, the live columns share one row: as many as are picked.
+  const live = Math.max(1, shownColumns.filter((c) => c !== 'done').length)
+  return `<div class="columns" style="--live-columns:${live}">${shownColumns.map((column) => {
     const items = list.filter((e) => e.column === column)
     // Done grows all day: ten at a time, with a pager instead of an ever longer column.
     const size = Math.max(1, state.donePageSize ?? DONE_PAGE)
@@ -987,15 +1055,29 @@ const byUrgency = (a: TreeNode, b: TreeNode) => rank(a.card.column) - rank(b.car
  * root. Roots are grouped by their run (coordinator and workers together), else by project.
  */
 export function treeGroups(snapshot: Snapshot, prefs: Prefs, query = ''): TreeGroup[] {
-  const cards = visibleCards(snapshot, prefs, query)
-  const nodes = new Map(cards.map((card) => [card.key, { card, children: [] } as TreeNode]))
-  const roots: TreeNode[] = []
-  for (const node of nodes.values()) {
-    const parent = node.card.parentKey ? nodes.get(node.card.parentKey) : undefined
+  const cards = visibleCards(snapshot, prefs, query, false)
+  const all = new Map(cards.map((card) => [card.key, { card, children: [] } as TreeNode]))
+  const tops: TreeNode[] = []
+  for (const node of all.values()) {
+    const parent = node.card.parentKey ? all.get(node.card.parentKey) : undefined
     if (parent) parent.children.push(node)
-    else roots.push(node)
+    else tops.push(node)
   }
+  // Filter → Status keeps the cards in a picked column, and the agents that started them, so a
+  // worker still shows under its coordinator.
+  const keep = (node: TreeNode): TreeNode | null => {
+    const children = node.children.map(keep).filter((c): c is TreeNode => c !== null)
+    return children.length || statusShown(node.card.column, prefs) ? { card: node.card, children } : null
+  }
+  const roots = tops.map(keep).filter((n): n is TreeNode => n !== null)
+  const nodes = new Map<string, TreeNode>()
+  const index = (node: TreeNode): void => {
+    nodes.set(node.card.key, node)
+    node.children.forEach(index)
+  }
+  roots.forEach(index)
   // Workers keep their place by name, so a finished one does not jump around the chart.
+  // (Only the kept ones, after Filter → Status.)
   for (const node of nodes.values()) node.children.sort(byTitle)
   const runs = new Map<string, RunInfo>(snapshot.runs.map((r) => [r.key, r]))
   const groups = new Map<string, TreeGroup>()
@@ -1030,17 +1112,22 @@ export function treeGroups(snapshot: Snapshot, prefs: Prefs, query = ''): TreeGr
   return list.sort((a, b) => rank(a.best) - rank(b.best) || b.lastActiveAt - a.lastActiveAt)
 }
 
-function treeNode(node: TreeNode, hosts: Map<string, HostInfo>, state: UiState, showProject: boolean): string {
+function treeNode(node: TreeNode, hosts: Map<string, HostInfo>, state: UiState, showProject: boolean, chartRoot = false): string {
   const kids = node.children.length
-  return `<li class="node${kids ? ' has-kids' : ''}">${sessionCard(node.card, hosts, state, true, showProject)}${
+  const inner = `${sessionCard(node.card, hosts, state, true, showProject)}${
     kids ? `<ul class="branch" aria-label="${esc(T.startedBy(node.card.title))}">${node.children.map((c) => treeNode(c, hosts, state, showProject)).join('')}</ul>` : ''
-  }</li>`
+  }`
+  // As a chart, a coordinator and its workers scroll sideways together when they do not fit, the
+  // coordinator centred over them.
+  if (chartRoot && kids) return `<li class="node has-kids chart-root"><div class="tree-chart-scroll" data-chart="${esc(node.card.key)}"><div class="tree-chart">${inner}</div></div></li>`
+  return `<li class="node${kids ? ' has-kids' : ''}">${inner}</li>`
 }
 
 function treeView(snapshot: Snapshot, state: UiState): string {
   const groups = treeGroups(snapshot, state.prefs, state.query ?? '')
   if (groups.length === 0) return ''
   const hosts = hostMap(snapshot)
+  const chart = state.prefs.treeStyle === 'chart'
   const linked = groups.some((g) => g.roots.some((r) => r.children.length > 0))
   const hint = linked || state.query ? '' : `<p class="hint tree-hint">${T.treeHint}</p>`
   return `${hint}<div class="groups tree-groups">${groups
@@ -1049,7 +1136,7 @@ function treeView(snapshot: Snapshot, state: UiState): string {
       const kind = `<span class="group-kind" data-gx-tip="${g.kind === 'run' ? T.orchestrationRun : T.project}">${g.kind === 'run' ? icon('run') : projectIcon(g.cards[0]?.repoKey)}</span>`
       return `<section class="group">
   <h2 class="group-head"><button type="button" class="group-toggle" data-action="toggle-tree-group" data-group="${esc(g.key)}" aria-expanded="${g.open}" data-gx-tip="${esc(g.title)}">${icon(g.open ? 'chevronDown' : 'chevronRight')}${kind}<span class="group-name">${esc(g.title)}</span><span class="group-counts">${counts.map(([c, n]) => `<span class="mini mini-${c}" data-gx-tip="${n} ${label(c).toLowerCase()}">${n}</span>`).join('')}</span></button></h2>
-  ${g.open ? `<ul class="tree">${g.roots.map((r) => treeNode(r, hosts, state, g.kind === 'run')).join('')}</ul>` : ''}
+  ${g.open ? `<ul class="tree${chart ? ' is-chart' : ''}">${g.roots.map((r) => treeNode(r, hosts, state, g.kind === 'run', chart)).join('')}</ul>` : ''}
 </section>`
     })
     .join('')}</div>`
@@ -1080,8 +1167,19 @@ function projectDropdown(snapshot: Snapshot, prefs: Prefs, open: boolean): strin
   return `<div class="dropdown${open ? ' is-open' : ''}"><button type="button" class="dd-button" id="filter-project" data-action="toggle-dropdown" data-value="project" aria-haspopup="listbox" aria-expanded="${open}">${mark(current[0])}<span class="dd-text">${esc(current[1])}</span>${icon('chevronDown')}</button>${list}</div>`
 }
 
+/** Filter → Status: a button per column, with how many cards it holds under the other filters. */
+function statusFilter(snapshot: Snapshot, prefs: Prefs): string {
+  const counts = new Map<Column, number>()
+  for (const c of visibleCards(snapshot, prefs, '', false)) counts.set(c.column, (counts.get(c.column) ?? 0) + 1)
+  return `<div class="pop-row status-row"><span class="pop-label">${T.status}</span><span class="status-picks" role="group" aria-label="${T.status}">${COLUMNS.map((c) => {
+    const on = prefs.statuses.includes(c)
+    return `<button type="button" class="status-pick pick-${c}" data-action="filter-status" data-value="${c}" aria-pressed="${on}"><span class="col-dot"></span>${label(c)}<span class="count">${counts.get(c) ?? 0}</span></button>`
+  }).join('')}</span></div>`
+}
+
 function filterPanel(snapshot: Snapshot, prefs: Prefs, dropdown: string | null | undefined): string {
   return `<div class="popover" role="group" aria-label="${T.filter}">
+  ${statusFilter(snapshot, prefs)}
   <div class="pop-row"><label class="pop-label" for="filter-project">${T.project}</label>${projectDropdown(snapshot, prefs, dropdown === 'project')}</div>
   ${
     prefs.hiddenProjects.length
@@ -1105,7 +1203,12 @@ function segmented(action: string, value: string, options: [string, string][], l
     .join('')}</div>`
 }
 
-function viewPanel(prefs: Prefs): string {
+function viewPanel(prefs: Prefs, tree: boolean): string {
+  if (tree) {
+    return `<div class="popover" role="group" aria-label="${T.view}">
+  <div class="pop-row"><span class="pop-label">${T.treeStyle}</span>${segmented('set-tree-style', prefs.treeStyle, [['indent', T.treeIndent], ['chart', T.treeChart]], T.treeStyle, { indent: T.treeIndentTip, chart: T.treeChartTip })}</div>
+</div>`
+  }
   return `<div class="popover" role="group" aria-label="${T.view}">
   <div class="pop-row"><span class="pop-label">${T.arrange}</span>${segmented('set-arrange', prefs.arrange, [['status', T.byStatus], ['project', T.byProject]], T.arrange)}</div>
   <div class="pop-row"><span class="pop-label">${T.cards}</span>${segmented('set-unit', prefs.unit, [['session', T.perSession], ['workspace', T.perWorkspace]], T.cards)}</div>
@@ -1142,7 +1245,7 @@ export function renderBoard(state: UiState): string {
     ${snapshot ? devicesButton(snapshot, state) : ''}
     ${iconButton('toggle-filter', 'filter', T.filter, `aria-expanded="${state.popover === 'filter'}" ${snapshot && otherFiltersActive(state.prefs) ? 'data-active="true"' : ''}`)}
     <span class="mode-switch" role="group" aria-label="${T.mode}">${iconButton('set-mode', 'kanban', T.kanban, `data-value="kanban" aria-pressed="${!tree}"`)}${iconButton('set-mode', 'tree', T.tree, `data-value="tree" aria-pressed="${tree}"`)}</span>
-    ${tree ? '' : iconButton('toggle-view', 'view', T.view, `aria-expanded="${state.popover === 'view'}"`)}
+    ${iconButton('toggle-view', 'view', T.view, `aria-expanded="${state.popover === 'view'}"`)}
     ${iconButton('open-settings', 'settings', T.settings)}
   </div>
 </header>`
@@ -1152,7 +1255,7 @@ export function renderBoard(state: UiState): string {
   // Devices can be pinned open; Filter and View then open under it.
   const pop =
     (devicesOpen(state) ? devicesPanel(snapshot, state.prefs, state.device ?? null, state.now, state.copied ?? null) : '') +
-    (state.popover === 'filter' ? filterPanel(snapshot, state.prefs, state.dropdown) : state.popover === 'view' && !tree ? viewPanel(state.prefs) : '')
+    (state.popover === 'filter' ? filterPanel(snapshot, state.prefs, state.dropdown) : state.popover === 'view' ? viewPanel(state.prefs, tree) : '')
   const list = tree ? [] : entries(snapshot, state, state.prefs.arrange === 'project')
   const empty = tree ? visibleCards(snapshot, state.prefs, state.query ?? '').length === 0 : list.length === 0
   const body = empty
@@ -1312,10 +1415,289 @@ export function renderSettings(state: UiState): string {
 </main>`
 }
 
+/** A file's size: "640 B", "19.5 KB". */
+function fileSize(n: number): string {
+  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** One row of the setup page: a value, or a button into a list when `page` is given. */
+function setupRow(iconName: keyof typeof ICON, label: string, value: string, page?: SetupPage, hint?: string): string {
+  const inner = `${icon(iconName)}<span class="toggle-text"><span class="row-label">${esc(label)}</span>${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</span><span class="row-value">${esc(value)}</span>`
+  return page
+    ? `<button type="button" class="set-row nav-row" data-action="setup-page" data-page="${page}">${inner}${icon('chevronRight')}</button>`
+    : `<div class="set-row">${inner}</div>`
+}
+
+function permissionText(mode: string): string {
+  const known: Record<string, string> = { default: T.permDefault, acceptEdits: T.permAcceptEdits, plan: T.permPlan, bypassPermissions: T.permBypass, dontAsk: T.permDontAsk, auto: T.permAuto }
+  return known[mode] ?? mode
+}
+
+function setupMain(setup: ClaudeSetup): string {
+  const on = (n: number) => (n ? T.setupOn(n) : T.setupNone)
+  const files = (n: number) => (n ? T.setupFiles(n) : T.setupNone)
+  const mcpOn = setup.mcp.filter((m) => m.state === 'on').length
+  const pluginsOn = setup.plugins.filter((p) => p.on).length
+  const hooks = setup.hooks.reduce((n, h) => n + h.count, 0)
+  return `<section class="set-section">
+    <h2 class="set-title">${T.setupAgentSection}</h2>
+    <div class="set-group">
+      ${setupRow('run', T.setupAgent, 'Claude Code')}
+      ${setupRow('layers', T.setupModel, setup.model?.value ?? T.setupModelDefault)}
+      ${setup.effort ? setupRow('sliders', T.setupEffort, setup.effort.value) : ''}
+      ${setupRow('key', T.setupPermissions, setup.permissionMode ? permissionText(setup.permissionMode.value) : T.permDefault)}
+      ${setupRow('laptop', T.setupComputer, T.setupThisMac)}
+    </div>
+    <p class="hint">${esc(T.setupDefaultsHint)}</p>
+  </section>
+  <section class="set-section">
+    <h2 class="set-title">${T.setupMemorySection}</h2>
+    <div class="set-group">
+      ${setupRow('memory', T.setupMemory, files(setup.memory.length), 'memory')}
+      ${setupRow('copy', T.setupInstructions, files(setup.instructions.length), 'instructions')}
+    </div>
+  </section>
+  <section class="set-section">
+    <h2 class="set-title">${T.setupAccess}</h2>
+    <div class="set-group">
+      ${setupRow('globe', T.setupMcp, on(mcpOn), 'mcp')}
+      ${setupRow('star', T.setupSkills, setup.skills.length ? String(setup.skills.length) : T.setupNone, 'skills')}
+      ${setupRow('view', T.setupPlugins, on(pluginsOn), 'plugins')}
+      ${setupRow('bell', T.setupHooks, hooks ? String(hooks) : T.setupNone, 'hooks')}
+    </div>
+    <p class="hint">${esc(T.setupReadOnly)}</p>
+  </section>`
+}
+
+/** A file's date, short: "8 Dec" this year, "8 Dec 2025" before it. */
+function shortDate(at: number, now: number): string {
+  if (!at) return ''
+  const d = new Date(at)
+  const sameYear = d.getFullYear() === new Date(now).getFullYear()
+  return d.toLocaleDateString(T.locale, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+function fileRows(kind: ClaudeFileKind, files: ClaudeSetup['memory'], describe: (f: ClaudeSetup['memory'][number]) => string, now: number): string {
+  return files
+    .map((f) => {
+      const tip = [fullDate(f.modifiedAt), fileSize(f.size)].filter(Boolean).join(' · ')
+      return `<button type="button" class="set-row nav-row file-row" data-action="setup-file" data-kind="${kind}" data-id="${esc(f.id)}" data-title="${esc(f.title)}" data-where="${esc(f.where)}" data-size="${f.size}" data-modified="${f.modifiedAt}"><span class="toggle-text"><span class="row-label">${esc(f.title)}</span>${describe(f) ? `<span class="hint clamp">${esc(describe(f))}</span>` : ''}</span><time class="row-value" data-gx-tip="${esc(tip)}">${esc(shortDate(f.modifiedAt, now))}</time>${icon('chevronRight')}</button>`
+    })
+    .join('')
+}
+
+/** Whether any field holds the typed words (each word, any case); an empty filter keeps all. */
+function setupMatch(query: string, ...fields: (string | undefined)[]): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const text = fields.filter(Boolean).join(' ').toLowerCase()
+  return words.every((w) => text.includes(w))
+}
+
+/** The filter box above a list page. */
+function setupSearch(query: string): string {
+  return `<div class="search setup-search">${icon('search')}<input type="search" data-action="setup-search" value="${esc(query)}" placeholder="${esc(T.setupFilter)}" aria-label="${esc(T.setupFilter)}" spellcheck="false" autocomplete="off">${
+    query ? `<button type="button" class="icon-btn small" data-action="setup-search-clear" aria-label="${esc(T.clearSearch)}" data-gx-tip="${esc(T.clearSearch)}">${icon('close')}</button>` : ''
+  }</div>`
+}
+
+/** A group of rows under a heading that opens and closes it. */
+function foldSection(key: string, title: string, count: number, rows: string, folded: readonly string[]): string {
+  const open = !folded.includes(key)
+  return `<section class="set-section">
+    <button type="button" class="set-title fold-title" data-action="setup-fold" data-group="${esc(key)}" aria-expanded="${open}">${icon(open ? 'chevronDown' : 'chevronRight')}<span>${esc(title)}</span><span class="count">${count}</span></button>
+    ${open ? `<div class="set-group">${rows}</div>` : ''}
+  </section>`
+}
+
+/** Memory files under their kinds, as Claude files them; the index on its own first. */
+function memoryPage(setup: ClaudeSetup, now: number, folded: readonly string[], query: string): string {
+  const shown = setup.memory.filter((f) => setupMatch(query, f.title, f.description, f.kind ? T.setupMemoryKind(f.kind) : ''))
+  const index = shown.filter((f) => f.title === 'MEMORY.md')
+  const rest = shown.filter((f) => f.title !== 'MEMORY.md')
+  const order = ['user', 'feedback', 'project', 'reference']
+  const kinds = [...order, ...[...new Set(rest.map((f) => f.kind))].filter((k) => !order.includes(k))]
+  const section = (key: string, title: string, files: ClaudeSetup['memory'], describe: (f: ClaudeSetup['memory'][number]) => string) =>
+    files.length ? foldSection(`memory:${key}`, title, files.length, fileRows('memory', files, describe, now), folded) : ''
+  return `<p class="hint">${esc(T.setupMemoryHint)}${setup.project !== setup.workspace ? ` ${esc(T.setupMemoryShared)}` : ''}</p>
+  ${shown.length ? '' : `<div class="set-group"><div class="set-row"><span class="hint">${esc(T.setupNoMatch)}</span></div></div>`}
+  ${section('index', T.setupMemoryIndexTitle, index, () => T.setupMemoryIndex)}
+  ${kinds.map((k) => section(k || 'other', k ? T.setupMemoryKind(k) : T.setupMemoryOther, rest.filter((f) => f.kind === k), (f) => f.description)).join('')}`
+}
+
+function stateChip(state: 'on' | 'off' | 'ask'): string {
+  return `<span class="state-chip is-${state}">${state === 'on' ? T.setupStateOn : state === 'off' ? T.setupStateOff : T.setupStateAsk}</span>`
+}
+
+/** Rows grouped under headings that open and close, in the order the groups are first met. */
+function grouped<T>(page: string, items: T[], group: (item: T) => string, row: (item: T) => string, folded: readonly string[]): string {
+  const groups = new Map<string, T[]>()
+  for (const item of items) groups.set(group(item), [...(groups.get(group(item)) ?? []), item])
+  return [...groups].map(([name, list]) => foldSection(`${page}:${name}`, name, list.length, list.map(row).join(''), folded)).join('')
+}
+
+function setupList(page: SetupPage, setup: ClaudeSetup, now: number, folded: readonly string[] = [], query = ''): string {
+  const empty = (text: string) => `<div class="set-group"><div class="set-row"><span class="hint">${esc(text)}</span></div></div>`
+  // While filtering, every group with a match shows open.
+  if (query.trim()) folded = []
+  const none = (all: number) => empty(all ? T.setupNoMatch : T.setupNone)
+  const instructions = setup.instructions.filter((f) => setupMatch(query, f.title, f.where))
+  const mcp = setup.mcp.filter((m) => setupMatch(query, m.name, m.transport, m.plugin, m.scope === 'plugin' ? '' : T.setupMcpScope[m.scope]))
+  const skills = setup.skills.filter((s) => setupMatch(query, s.name, s.description, s.plugin))
+  const plugins = setup.plugins.filter((p) => setupMatch(query, p.name, p.marketplace))
+  const hooks = setup.hooks.filter((h) => setupMatch(query, h.event, h.plugin))
+  switch (page) {
+    case 'memory':
+      return setup.memory.length ? memoryPage(setup, now, folded, query) : `<p class="hint">${esc(T.setupMemoryHint)}</p>${empty(T.setupNoMemory)}`
+    case 'instructions':
+      return `<p class="hint">${esc(T.setupInstructionsHint)}</p>
+      ${instructions.length ? `<div class="set-group">${fileRows('instructions', instructions, (f) => `${f.where} · ${T.setupInstructionWhere[f.description as keyof Texts['setupInstructionWhere']] ?? f.description}`, now)}</div>` : setup.instructions.length ? none(1) : empty(T.setupNoInstructions)}`
+    case 'mcp':
+      return `<p class="hint">${esc(T.setupMcpHint)}</p>
+      ${
+        mcp.length
+          ? grouped(
+              'mcp',
+              mcp,
+              (m) => (m.scope === 'plugin' ? T.setupPluginGroup(m.plugin ?? '') : T.setupMcpScope[m.scope]),
+              (m) => `<div class="set-row"><span class="toggle-text"><span class="row-label">${esc(m.name)}</span><span class="hint">${esc(m.transport)}</span></span>${stateChip(m.state)}</div>`,
+              folded
+            )
+          : none(setup.mcp.length)
+      }`
+    case 'skills':
+      return `<p class="hint">${esc(T.setupSkillsHint)}</p>
+      ${
+        skills.length
+          ? grouped(
+              'skills',
+              skills,
+              (s) => (s.source === 'plugin' ? T.setupPluginGroup(s.plugin ?? '') : T.setupSkillSource[s.source]),
+              (s) => `<div class="set-row"><span class="toggle-text"><span class="row-label">${esc(s.name)}</span>${s.description ? `<span class="hint clamp">${esc(s.description)}</span>` : ''}</span></div>`,
+              folded
+            )
+          : none(setup.skills.length)
+      }`
+    case 'plugins':
+      return `<p class="hint">${esc(T.setupPluginsHint)}</p>
+      ${
+        plugins.length
+          ? `<div class="set-group">${plugins
+              .map((p) => {
+                const parts = [p.marketplace, p.skills ? T.setupCountSkills(p.skills) : '', p.mcp ? `${p.mcp} MCP` : '', p.hooks ? T.setupCountHooks(p.hooks) : '', p.installed ? '' : T.setupNotInstalled].filter(Boolean)
+                return `<div class="set-row"><span class="toggle-text"><span class="row-label">${esc(p.name)}</span><span class="hint">${esc(parts.join(' · '))}</span></span>${stateChip(p.on && p.installed ? 'on' : 'off')}</div>`
+              })
+              .join('')}</div>`
+          : none(setup.plugins.length)
+      }`
+    case 'hooks':
+      return `<p class="hint">${esc(T.setupHooksHint)}</p>
+      ${
+        hooks.length
+          ? grouped(
+              'hooks',
+              hooks,
+              (h) => (h.source === 'plugin' ? T.setupPluginGroup(h.plugin ?? '') : T.setupHookSource[h.source]),
+              (h) => `<div class="set-row"><span class="row-label">${esc(h.event)}</span><span class="row-value">${h.count}</span></div>`,
+              folded
+            )
+          : none(setup.hooks.length)
+      }`
+    default:
+      return setupMain(setup)
+  }
+}
+
+/** A long path in one short line: its last folder and name, the whole path in the tooltip and the copy button. */
+function shortPath(where: string): string {
+  const parts = where.split('/').filter(Boolean)
+  return parts.length > 2 ? parts.slice(-2).join(' / ') : where
+}
+
+/** One memory or CLAUDE.md file: what its front matter says, then its Markdown drawn, or the text as written. */
+function setupFileView(f: NonNullable<SetupUi['file']>, setup: ClaudeSetup | undefined, copied: boolean): string {
+  const facts = [f.modifiedAt ? fullDate(f.modifiedAt) : '', f.size !== undefined ? fileSize(f.size) : '', f.truncated ? T.setupCutShort : ''].filter(Boolean).join(' · ')
+  const pathRow = `<div class="setup-path">
+    <span class="path-text" data-gx-tip="${esc(f.where)}">${esc(shortPath(f.where))}</span>
+    ${facts ? `<span class="path-facts">${esc(facts)}</span>` : ''}
+    <button type="button" class="icon-btn small${copied ? ' is-copied' : ''}" data-action="copy-text" data-text="${esc(f.where)}" aria-label="${esc(T.setupCopyPath)}" data-gx-tip="${esc(copied ? T.copied : T.setupCopyPath)}">${icon(copied ? 'check' : 'copy')}</button>
+  </div>`
+  if (f.loading) return `${pathRow}<p class="muted">${T.setupLoading}</p>`
+  if (f.error) return `${pathRow}<div class="notice warn" role="alert">${esc(f.error)}</div>`
+  const text = f.text ?? ''
+  if (f.kind === 'memory' && f.edit) {
+    const busy = f.edit.saving
+    return `${pathRow}
+    <textarea class="setup-editor" data-action="setup-draft" spellcheck="false" aria-label="${esc(f.title)}" ${busy ? 'readonly' : ''}>${esc(f.edit.draft)}</textarea>
+    ${f.edit.error ? `<div class="notice warn" role="alert">${esc(f.edit.error)}</div>` : ''}
+    <div class="setup-actions">
+      <button type="button" class="btn small primary" data-action="memory-save" ${busy ? 'aria-busy="true" disabled' : ''}>${busy ? T.memorySaving : T.memorySave}</button>
+      <button type="button" class="btn small" data-action="memory-cancel" ${busy ? 'disabled' : ''}>${T.memoryCancel}</button>
+      <span class="hint">${esc(T.memoryEditHint)}</span>
+    </div>`
+  }
+  const isIndex = f.title === 'MEMORY.md'
+  const actions =
+    f.kind !== 'memory'
+      ? ''
+      : f.confirmDelete
+        ? `<div class="setup-confirm" role="alert"><p>${esc(T.memoryDeleteAsk(f.title))}</p><div class="setup-actions">
+            <button type="button" class="btn small danger" data-action="memory-delete" ${f.deleting ? 'aria-busy="true" disabled' : ''}>${f.deleting ? T.memoryDeleting : T.memoryDelete}</button>
+            <button type="button" class="btn small" data-action="memory-cancel" ${f.deleting ? 'disabled' : ''}>${T.memoryCancel}</button>
+          </div></div>`
+        : `<div class="setup-actions">
+            ${f.truncated ? `<span class="hint">${esc(T.memoryNoEditCut)}</span>` : `<button type="button" class="btn small" data-action="memory-edit">${icon('pencil')}${T.memoryEdit}</button>`}
+            ${isIndex ? '' : `<button type="button" class="btn small" data-action="memory-delete-ask">${icon('trash')}${T.memoryDelete}</button>`}
+          </div>`
+  const toggle = `<button type="button" class="link setup-raw" data-action="setup-raw">${f.raw ? T.setupShowTidy : T.setupShowRaw}</button>`
+  if (f.raw) return `${pathRow}${actions}<pre class="setup-text">${esc(text)}</pre>${toggle}`
+  const { fields, body } = splitFrontMatter(text)
+  // The file's own date is on the path line; the front matter adds its kind.
+  const chips = [fields.type ? T.setupMemoryKind(fields.type) : ''].filter(Boolean)
+  const lead =
+    fields.description || chips.length
+      ? `<div class="setup-lead">${fields.description ? `<p>${esc(fields.description)}</p>` : ''}${chips.length ? `<div class="setup-chips">${chips.map((c) => `<span class="state-chip">${esc(c)}</span>`).join('')}</div>` : ''}</div>`
+      : ''
+  // A link to another memory file (MEMORY.md is a list of them) opens it here.
+  const memory = new Map((setup?.memory ?? []).map((m) => [m.id, m]))
+  const link = (href: string, label: string): string | null => {
+    const target = f.kind === 'memory' ? memory.get(`m:${href.replace(/^\.\//, '')}`) : undefined
+    return target
+      ? `<button type="button" class="md-link is-file" data-action="setup-file" data-kind="memory" data-id="${esc(target.id)}" data-title="${esc(target.title)}" data-where="${esc(target.where)}" data-size="${target.size}">${label}</button>`
+      : null
+  }
+  return `${pathRow}${actions}${lead}<article class="md">${markdownHtml(body, link) || `<p class="muted">${T.setupEmptyFile}</p>`}</article>${toggle}`
+}
+
+/** Claude's setup for a card's workspace, in the panel: read only, like Orca's own bot settings. */
+export function renderSetup(state: UiState, ui: SetupUi): string {
+  const card = state.snapshot?.cards.find((c) => c.key === ui.card)
+  const place = card ? [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ') : ''
+  const pageTitle: Record<SetupPage, string> = { main: T.claudeSetup, memory: T.setupMemory, instructions: T.setupInstructions, mcp: T.setupMcp, skills: T.setupSkills, plugins: T.setupPlugins, hooks: T.setupHooks }
+  const title = ui.file ? ui.file.title : pageTitle[ui.page]
+  // Two short lines, each cut with an ellipsis: where (small), then what (bold).
+  const header = `<header class="bar setup-bar">
+  <button type="button" class="icon-btn" data-action="setup-back" aria-label="${T.back}" data-gx-tip="${T.back}">${icon('back')}</button>
+  <div class="setup-head"><span class="crumb" data-gx-tip="${esc(place)}">${esc(place || 'Claude')}</span><h1 class="title" data-gx-tip="${esc(title)}">${esc(title)}</h1></div>
+  <button type="button" class="icon-btn" data-action="setup-close" aria-label="${T.backToBoard}" data-gx-tip="${T.backToBoard}">${icon('close')}</button>
+</header>`
+  const message = ui.message ? `<div class="notice" role="status">${esc(ui.message)}</div>` : ''
+  if (ui.file) return `${header}<main class="settings setup">${message}${setupFileView(ui.file, ui.data, state.copied === ui.file.where)}</main>`
+  if (ui.loading && !ui.data) return `${header}<main class="settings setup"><p class="muted">${T.setupLoading}</p></main>`
+  if (!ui.data) return `${header}<main class="settings setup"><div class="notice warn" role="alert">${esc(ui.error ?? T.claudeMissing)}</div></main>`
+  const who =
+    ui.page === 'main'
+      ? `<div class="setup-who">${agentIcon('claude')}<span class="toggle-text"><span class="row-label">${esc(card?.workspace ?? '')}</span><span class="hint">${esc(ui.data.workspace)}</span></span></div>`
+      : ''
+  const query = ui.query ?? ''
+  const search = ui.page === 'main' ? '' : setupSearch(query)
+  return `${header}<main class="settings setup">${message}${who}${search}${setupList(ui.page, ui.data, state.now, state.prefs.setupFolded, query)}</main>`
+}
+
 export function render(state: UiState): string {
   T = texts(state.snapshot?.config.language)
   REPO_ICONS = state.repoIcons ?? {}
-  return state.settings ? renderSettings(state) : renderBoard(state)
+  return state.setup ? renderSetup(state, state.setup) : state.settings ? renderSettings(state) : renderBoard(state)
 }
 
 /** The words for the board's current language, for the panel's own messages. */

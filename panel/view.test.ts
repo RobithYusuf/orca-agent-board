@@ -239,7 +239,14 @@ test('tree: coordinator on top, its workers under it, grouped by run then projec
   assert.ok(html.includes('class="branch"'))
   assert.ok(html.includes('M1 Pro'), 'device label stays on every card')
   assert.ok(!html.includes('Sendiri'), 'a finished group starts closed')
-  assert.ok(!html.includes('aria-label="Tampilan"'), 'kanban-only options hide in the tree')
+  assert.ok(!html.includes('tree-chart-scroll'), 'indented by default')
+  const view = render({ ...state, popover: 'view' })
+  assert.ok(view.includes('data-action="set-tree-style" data-value="indent"') && !view.includes('set-arrange'), 'in the tree, View holds the tree shape only')
+  const chart = render({ ...state, prefs: { ...state.prefs, treeStyle: 'chart' } })
+  assert.ok(chart.includes('<ul class="tree is-chart">') && chart.includes('<div class="tree-chart-scroll" data-chart="local|c"><div class="tree-chart">'))
+  assert.equal(normalizePrefs({ treeStyle: 'chart' }).treeStyle, 'chart')
+  assert.equal(normalizePrefs({ treeStyle: 'odd' }).treeStyle, 'indent')
+  assert.deepEqual(normalizePrefs({ setupFolded: ['memory:feedback', 7] }).setupFolded, ['memory:feedback'], 'closed setup groups are kept with the other preferences')
   const opened = render({ ...state, prefs: { ...state.prefs, treeToggled: ['project:web'] } })
   assert.ok(opened.includes('Sendiri'))
 })
@@ -628,8 +635,8 @@ test('the board ends with a quiet star link: it opens the page, or stars with th
 test('stored preferences: anything missing, of another type or oversized becomes the default', () => {
   assert.deepEqual(normalizePrefs(null), DEFAULT_PREFS)
   assert.deepEqual(normalizePrefs({ mode: 'x', arrange: 3, unit: [], hostsOff: 'local', project: {}, showCleared: 'yes', collapsed: { a: 1 }, treeToggled: 7, ramMode: 'all', diffWrap: 0 }), DEFAULT_PREFS)
-  const kept = normalizePrefs({ mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro', 4, null], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, diffWrap: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], extra: 'dropped' })
-  assert.deepEqual(kept, { mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro'], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, diffWrap: false, gitTree: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'] })
+  const kept = normalizePrefs({ mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro', 4, null], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, statuses: ['needs'], diffWrap: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], extra: 'dropped' })
+  assert.deepEqual(kept, { mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro'], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, statuses: ['needs'], diffWrap: false, gitTree: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], treeStyle: 'indent', setupFolded: [] })
   const many = normalizePrefs({ collapsed: Array.from({ length: 5000 }, (_, i) => `k${i}`), hiddenProjects: ['x'.repeat(5000), 'ok'] })
   assert.equal(many.collapsed.length, 500)
   assert.deepEqual(many.hiddenProjects, ['ok'])
@@ -881,4 +888,124 @@ test('an ended session: a power mark and a faded card; a chat or a live one has 
   const chat = render({ ...base, snapshot: { ...snap, cards: snap.cards.map((c) => (c.key === a.key ? { ...ended, chat: true as const } : c)) } })
   assert.ok(!chat.includes('class="ended-chip"'))
   assert.ok(!render(base).includes('class="ended-chip"') || snap.cards.some((c) => !c.canOpen && !c.chat && !c.bot))
+})
+
+const SETUP: import('../src/protocol').ClaudeSetup = {
+  workspace: '/Users/a/orca/workspaces/api/w1',
+  project: '/Users/a/projects/api',
+  model: { value: 'opus', source: 'user' },
+  effort: null,
+  permissionMode: { value: 'bypassPermissions', source: 'user' },
+  memory: [
+    { id: 'm:MEMORY.md', title: 'MEMORY.md', description: '', where: '~/.claude/projects/-x/memory/MEMORY.md', size: 300, modifiedAt: NOW - 3600000, kind: '' },
+    { id: 'm:prefs.md', title: 'prefs', description: 'Short answers', where: '~/.claude/projects/-x/memory/prefs.md', size: 10, modifiedAt: Date.UTC(2026, 11, 8, 15), kind: 'feedback' },
+    { id: 'm:old.md', title: 'old', description: 'From last year', where: '~/.claude/projects/-x/memory/old.md', size: 10, modifiedAt: Date.UTC(2025, 2, 1, 15), kind: '' }
+  ],
+  instructions: [],
+  mcp: [
+    { name: 'docs<script>', scope: 'user', transport: 'http', state: 'on' },
+    { name: 'fresh', scope: 'project', transport: 'stdio', state: 'ask' },
+    { name: 'mail', scope: 'user', transport: 'stdio', state: 'off' }
+  ],
+  skills: [{ name: 'writer', description: 'Writes', source: 'personal' }],
+  plugins: [{ name: 'helper', marketplace: 'market', on: true, installed: true, skills: 1, mcp: 0, hooks: 0 }],
+  hooks: [{ event: 'Stop', count: 2, source: 'user' }]
+}
+
+test("Claude's setup: a button on local Claude cards only, then rows like Orca's bot settings", () => {
+  const board = render(ui({ snapshot: snapshot([card('a', 'running'), card('b', 'running', { agent: 'codex' }), card('c', 'running', { hostKey: 'srv' })]) }))
+  assert.equal((board.match(/data-action="setup-open"/g) ?? []).length, 1)
+  assert.ok(board.includes('data-action="setup-open" data-card="local|a"'))
+
+  const main = render(ui({ setup: { card: 'local|a', page: 'main', loading: false, data: SETUP } }))
+  assert.ok(!main.includes('class="board'), 'the page takes the board\'s place')
+  for (const text of ['Setelan Claude', 'Claude Code', 'opus', 'Lewati izin', '3 file', '1 aktif', 'Mac ini', 'Hanya membaca']) assert.ok(main.includes(text), text)
+  assert.ok(main.includes('data-action="setup-page" data-page="mcp"'))
+
+  const mcp = render(ui({ setup: { card: 'local|a', page: 'mcp', loading: false, data: SETUP } }))
+  assert.ok(mcp.includes('docs&lt;script&gt;'), 'names are escaped')
+  for (const text of ['Aktif', 'Belum disetujui', 'Mati', 'Semua project', 'Workspace ini (.mcp.json)']) assert.ok(mcp.includes(text), text)
+
+  const memory = render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP } }))
+  assert.ok(memory.includes('Semua worktree repo ini memakainya bersama.'), "a worktree's memory is its repository's")
+  assert.ok(memory.includes('data-action="setup-file" data-kind="memory" data-id="m:MEMORY.md"'))
+  const at = (title: string) => memory.indexOf(title)
+  assert.ok(at('Daftar isi') < at('Masukan') && at('Masukan') < at('Lainnya'), 'the index first, then each kind, files without one last')
+  assert.ok(memory.includes('>8 Des<') && memory.includes('>1 Mar 2025<'), 'a date on each file; the year only when it is not this one')
+
+  const where = '~/.claude/projects/-Users-a-projects-api/memory/MEMORY.md'
+  const memoryFile = { kind: 'memory' as const, id: 'm:MEMORY.md', title: 'MEMORY.md', where, size: 300, loading: false, text: '---\nname: x\ndescription: Short answers\nmetadata:\n  type: feedback\n---\n# Index\n- [Prefs](prefs.md) <b>hi</b>\n- [Gone](gone.md)', truncated: true }
+  const file = render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, file: memoryFile } }))
+  assert.ok(file.includes('>memory / MEMORY.md<'), 'the path in one short line')
+  assert.ok(file.includes(`data-action="copy-text" data-text="${where}"`), 'the whole path copies')
+  assert.ok(file.includes('<p>Short answers</p>') && file.includes('Masukan'), 'the front matter reads as a summary')
+  assert.ok(!file.includes('name: x'), 'not as YAML')
+  assert.ok(file.includes('data-action="setup-file" data-kind="memory" data-id="m:prefs.md"'), 'a link to another memory file opens it')
+  assert.ok(file.includes('data-gx-tip="gone.md">Gone</span>'), 'a link to nothing known only shows')
+  assert.ok(file.includes('&lt;b&gt;hi&lt;/b&gt;') && !file.includes('<b>hi'), 'HTML in a file stays text')
+  assert.ok(file.includes('256 KB'))
+  const raw = render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, file: { ...memoryFile, raw: true } } }))
+  assert.ok(raw.includes('<pre class="setup-text">---\nname: x'), 'the text as written, one tap away')
+
+  const failed = render(ui({ setup: { card: 'local|a', page: 'main', loading: false, error: 'tidak bisa' } }))
+  assert.ok(failed.includes('tidak bisa'))
+})
+
+test('a memory file: Edit and Delete under its path; the index cannot be deleted; delete asks first', () => {
+  const base = { kind: 'memory' as const, where: '~/m/prefs.md', size: 10, modifiedAt: NOW, loading: false, text: 'Body </textarea>' }
+  const view = (file: object) => render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, file: { id: 'm:prefs.md', title: 'prefs', ...base, ...file } } }))
+  const plain = view({})
+  assert.ok(plain.includes('data-action="memory-edit"') && plain.includes('data-action="memory-delete-ask"'))
+  const index = render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, file: { id: 'm:MEMORY.md', title: 'MEMORY.md', ...base } } }))
+  assert.ok(index.includes('data-action="memory-edit"') && !index.includes('memory-delete-ask'), 'the index is edited, never deleted')
+  assert.ok(!view({ truncated: true }).includes('data-action="memory-edit"'), 'a file shown in part is not edited')
+  const editing = view({ edit: { draft: 'Body </textarea><b>', saving: false } })
+  assert.ok(editing.includes('<textarea class="setup-editor" data-action="setup-draft"'))
+  assert.ok(editing.includes('Body &lt;/textarea&gt;&lt;b&gt;</textarea>'), 'the draft stays inside its box')
+  assert.ok(editing.includes('data-action="memory-save"') && editing.includes('data-action="memory-cancel"'))
+  const asking = view({ confirmDelete: true })
+  assert.ok(asking.includes('Hapus &quot;prefs&quot;?') && asking.includes('data-action="memory-delete"'))
+})
+
+test('setup lists: a filter box, groups that open and close, filtering opens every group with a match', () => {
+  const page = (setup: { query?: string; folded?: string[] }) =>
+    render(ui({ prefs: { ...DEFAULT_PREFS, setupFolded: setup.folded ?? [] }, setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, query: setup.query } }))
+  const all = page({})
+  assert.ok(all.includes('data-action="setup-search"'))
+  assert.ok(all.includes('data-action="setup-fold" data-group="memory:feedback" aria-expanded="true"'))
+  const closed = page({ folded: ['memory:feedback'] })
+  assert.ok(closed.includes('data-group="memory:feedback" aria-expanded="false"'))
+  assert.ok(!closed.includes('data-id="m:prefs.md"'), 'a closed group hides its rows')
+  const found = page({ folded: ['memory:feedback'], query: 'SHORT answers' })
+  assert.ok(found.includes('data-id="m:prefs.md"') && found.includes('aria-expanded="true"'), 'a match shows in its group, open')
+  assert.ok(!found.includes('data-id="m:MEMORY.md"'), 'what does not match is hidden')
+  assert.ok(page({ query: 'zzz-nothing' }).includes('Tidak ada yang cocok.'))
+  assert.ok(!render(ui({ setup: { card: 'local|a', page: 'main', loading: false, data: SETUP } })).includes('setup-search'), 'the first page has no filter')
+})
+
+test('Filter → Status: only the picked columns; the tree keeps the coordinator of a match; kanban hides the rest', () => {
+  const coordinator = card('c', 'running', { title: 'Koordinator', runKey: 'local|run_1', subagents: 2 })
+  const busy = card('w1', 'running', { title: 'Worker jalan', parentKey: 'local|c', runKey: 'local|run_1' })
+  const finished = card('w2', 'done', { title: 'Worker selesai', parentKey: 'local|c', runKey: 'local|run_1' })
+  const waits = card('n', 'needs', { title: 'Minta jawaban', project: 'web' })
+  const snap = { ...snapshot([coordinator, busy, finished, waits]), runs: [{ key: 'local|run_1', hostKey: 'local', title: 'Run' }] }
+  const done = { ...DEFAULT_PREFS, mode: 'tree' as const, statuses: ['done' as const] }
+  const groups = treeGroups(snap, done)
+  assert.deepEqual(groups.map((g) => g.key), ['run:local|run_1'])
+  assert.deepEqual(groups[0].roots.map((r) => [r.card.title, r.children.map((c) => c.card.title)]), [['Koordinator', ['Worker selesai']]], 'a finished worker shows under its running coordinator')
+  assert.deepEqual(visibleCards(snap, { ...DEFAULT_PREFS, statuses: ['needs', 'running'] }).map((c) => c.title).sort(), ['Koordinator', 'Minta jawaban', 'Worker jalan'])
+  assert.ok(filtersActive(done))
+  const kanban = render(ui({ snapshot: snap, prefs: { ...DEFAULT_PREFS, statuses: ['running'] } }))
+  assert.ok(kanban.includes('data-column="running"') && !kanban.includes('data-column="needs"') && !kanban.includes('data-column="done"'))
+  assert.ok(kanban.includes('--live-columns:1'))
+  const panel = render(ui({ snapshot: snap, popover: 'filter', prefs: { ...DEFAULT_PREFS, statuses: ['running'] } }))
+  assert.ok(panel.includes('data-action="filter-status" data-value="running" aria-pressed="true"'))
+  assert.ok(/data-value="done" aria-pressed="false"><span class="col-dot"><\/span>Selesai<span class="count">1<\/span>/.test(panel), 'each status says how many it holds')
+  assert.deepEqual(normalizePrefs({ statuses: ['running', 'bogus', 3] }).statuses, ['running'])
+})
+
+test('a card whose agent answered but still runs a shell says Background', () => {
+  const bg = card('b', 'running', { activity: '1 shell still running', activityKind: 'background' })
+  const html = render(ui({ snapshot: snapshot([bg]) }))
+  assert.ok(html.includes('card-doing is-background') && html.includes('<span class="bg-kind">Background</span> 1 shell still running'))
 })

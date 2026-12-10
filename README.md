@@ -79,12 +79,24 @@ The session you are looking at in Orca has a green outline. A desktop notificati
 2. **Jump to a session.** Click a card. For a session on a paired server, Orca picks the window: that server's own Orca window when one is open there, otherwise this one. A session whose terminal has closed offers **Open a new agent here**: a new agent of the same kind in the same workspace. It starts a fresh conversation; the old one does not continue.
 3. **Hand a session to another agent.** Point at a card and press the copy icon under its arrow. Four lines go on the clipboard: the session, where it runs, its terminal and session id, and the `orca terminal read|send` command that reaches it. Paste them in an orchestrator's chat.
 4. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
-5. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to pick a project, hide projects or hide Orca Bots and chats.
+5. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to show only some statuses (Needs you, Running, No update, Done), pick a project, hide projects or hide Orca Bots and chats.
 6. **Check your machines.** The **Devices** icon (laptop) lists every device on one line: CPU, RAM and a health mark. Click one for its charts and details, untick it to hide its cards; the pin keeps the list open.
 7. **Change the view.** The two icons in the middle switch between the **kanban** and the **agent tree**; in kanban, the grid icon beside them opens **View** (by status or by project, per session or per workspace).
 8. **Settings** (gear): device names and colors, language (English or Indonesian), notifications, the git preview, and the optional sync.
 
 The quiet **Star on GitHub** at the foot of the board stars this repository with your GitHub CLI (`gh`) when you have it, or opens this page.
+
+## Claude setup
+
+Hover a Claude card on this Mac and press the sliders icon: the board shows what Claude Code has set up for that workspace, in rows like Orca's own bot settings. Agent, model, effort and permission mode come first, with the defaults your settings files give. Below them, each list is one tap away:
+
+- **Memory**: what Claude remembers for the project, the index (`MEMORY.md`) first and the rest by kind, each with its date. Tap a file to read it, edit it, or delete it (after a confirm; its line in `MEMORY.md` goes too). Every worktree of a repository shares its memory.
+- **Instructions**: the `CLAUDE.md` files Claude reads there.
+- **Connectors (MCP)**, **Skills**, **Plugins** and **Hooks**: what is on and where it is set.
+
+Each list has a filter box, and each group closes from its heading.
+
+Apart from saving or deleting a memory file you chose, it only reads. An MCP server's command, address and keys never reach the panel, nor any hook's command.
 
 ## Git preview
 
@@ -127,7 +139,9 @@ Click a file to read its diff inside the card, with old and new line numbers. Lo
   <img src="assets/readme/tree-dark.webp" align="right" width="320" alt="The agent tree: a project with its sessions, one coordinator with two workers under it, each with a status badge.">
 </picture>
 
-The tree shows who started whom: each coordinator with the workers it launched, grouped by project. The links come from Orca's own parent pane and, for orchestration runs, from the run's coordinator. Each card keeps its status badge, so you can see at a glance which worker is still running and which is done.
+The tree shows who started whom: each coordinator with the workers it launched, grouped by project. The links come from Orca's own parent pane and, for orchestration runs, from the run's coordinator. Each card keeps its status badge, so you can see at a glance which worker is still running and which is done. Workers hang under their coordinator, indented, however many there are. In a wide panel, **View** (the grid icon) can draw the tree as a **Chart** instead: the coordinator centred above its workers, side by side; too many scroll sideways.
+
+A session that has answered but still runs something it started (a shell, a subagent) says **Background** on its card, with Claude's own words, such as "1 shell still running". Orca calls this state monitoring.
 
 Groups with work going on are open; finished ones start folded.
 
@@ -172,7 +186,7 @@ Every figure is measured. Where nothing measures one, the board shows `—` and 
 </picture>
 
 - **Search** matches titles, projects, workspaces, branches, agents, devices and what an agent is doing; every word must match.
-- **Filter** picks one project, hides projects you never want to see (the eye beside each), hides Orca Bots and chats, or shows sessions cleared from Orca's list.
+- **Filter** shows only the statuses you pick (each with its count; in the tree, a worker keeps its coordinator above it), picks one project, hides projects you never want to see (the eye beside each), hides Orca Bots and chats, or shows sessions cleared from Orca's list.
 - **Settings** holds device names and colors, the language, notifications, the green marker (every session on screen, or only one) and the git preview.
 
 **Sync to Orca's Workspace board** (off by default): a workspace with an active agent moves to In progress, and to In review when all its agents are done. Done is never changed, and a status you set by hand stays until the agents change again. **Tidy board…** shows which workspaces do not match their agents, applies only the ones you tick, and can be undone.
@@ -215,13 +229,16 @@ Agent Board is a trusted-worker plugin: its worker is a Node process on your mac
 | Reads | The reading a paired server's own Agent Board or Fleet Monitor wrote | `orca plugin list`, `orca plugin logs`, each with `--environment` |
 | Reads | Git state of workspaces on this Mac | `git status`, `diff`, `log`, `diff-tree`, `for-each-ref`, `worktree list`, and untracked files inside the workspace |
 | On a click | Show a session, a bot's chat, open a diff tab | `orca terminal switch`, `orca bot chats open <chat> --bot <name> --focus`, `orca file diff` |
+| On a click | A chat Orca cannot show by itself (a bot's worker, or a chat outside any bot) in a git workspace on this Mac: its workspace opens, the chat among its tabs | `orca worktree activate --worktree <its workspace>` |
+| On a click | Save or delete a Claude memory file, from its page | Writes that one file, or deletes it and its pointer line in the project's `MEMORY.md`. Refused when the file changed since it was read, when it is a link, and for deleting `MEMORY.md` itself |
+| On a click | Claude Code's setup for a workspace on this Mac: the defaults in its settings files, MCP servers (name, where set, on or off), skills, plugins, hooks (event and count), its CLAUDE.md files and the project's memory | Reads `~/.claude/settings.json`, `~/.claude.json`, `~/.claude/skills`, `~/.claude/plugins`, `~/.claude/projects/<project>/memory`, and `.claude/`, `.mcp.json` and `CLAUDE.md` in the workspace and its parent folders. An MCP server's command, address, arguments, headers and keys are never read into the panel, nor any hook's command |
 | On a click | A new agent in the workspace of a session that has ended | `orca agent launch --agent <its kind> --worktree <its workspace> --focus`, never with a prompt |
 | On a click | Stage or unstage | `git add -A -- <paths>`, `git restore --staged -- <paths>`, `git rm --cached -r -q -- <paths>` |
 | Opt-in | Workspace board status | `orca worktree set --workspace-status` |
 | On a click | Star on GitHub | `gh api --method PUT /user/starred/RobithYusuf/orca-agent-board` |
 | Stores | Its settings and view preferences | The plugin's own storage in Orca |
 
-It never sends text to an agent, never closes a session, never commits, pushes or changes a working file, and collects no usage data.
+It never sends text to an agent, never closes a session, never commits, pushes or changes a working file, and collects no usage data. The only files it writes are the Claude memory files you save or delete on their page.
 
 <details>
 <summary>How the git access is kept narrow</summary>
@@ -248,7 +265,8 @@ GitHub has no link that stars a repository, so when the GitHub CLI (`gh`) is ins
 
 - **Paired servers**: cards, status, RAM pressure, load average and opening sessions work with nothing installed there. Measured CPU and RAM in use need Agent Board (or Fleet Monitor) on the server; RAM in use is read on a Mac only. The git preview needs the machine's own files, so it exists for this Mac only.
 - **Opening a paired session**: Orca decides where it shows. While Orca's window is open on that server, the session shows there and not on this Mac.
-- **Orca chats** that belong to no bot have no command that shows them. Their cards say where to find them in Orca's sidebar. A bot's chat opens through `orca bot chats open`.
+- **Orca chats** that belong to no bot have no command that shows them. In a git workspace on this Mac, a click opens their workspace (`orca worktree activate`), where the chat is one of its tabs; in a folder workspace or on a paired server, the card says where to find it in Orca's sidebar. A bot's chat opens through `orca bot chats open`.
+- **Claude setup** is read from this Mac's files, so it exists for Claude sessions on this Mac only. It shows the defaults in the settings files: a running session may have changed its model or permission mode since. Connectors from your claude.ai account are not listed.
 - **The wide view tab** is a file tab, the only kind of centre tab a plugin can add. Orca creates an empty `untitled.agentboard` in the active workspace and shows that name and path on the tab; a plugin cannot change either. To keep the file out of `git status` everywhere, add `*.agentboard` to your global gitignore (`~/.config/git/ignore`).
 - Built and tested on macOS. Other platforms are untested.
 

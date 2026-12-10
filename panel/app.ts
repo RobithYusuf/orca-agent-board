@@ -1,9 +1,9 @@
 // Panel glue: asks the worker for the board, keeps UI state, re-renders, and routes clicks.
-import type { BoardConfig, GitDiffSource, GitSummary, Snapshot } from '../src/protocol'
+import type { BoardConfig, Column, GitDiffSource, GitSummary, Snapshot } from '../src/protocol'
 import { newGitUi, type GitUi } from './git-view'
 import { installTips } from './gx-tips'
 import { texts } from '../src/i18n'
-import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type UiState, REPO_URL, normalizePrefs, devicesOpen } from './view'
+import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type SetupPage, type UiState, REPO_URL, normalizePrefs, devicesOpen } from './view'
 
 const PREFS_KEY = 'ui'
 const HEARTBEAT_MS = 5000
@@ -34,10 +34,14 @@ let lastSnapshotJson = ''
 let pendingRender = false
 let gitListTop = 0
 let gitDiffScroll = { key: '', top: 0, left: 0 }
+/** Each chart's sideways scroll from its centre, by its coordinator's card key, kept across redraws. */
+const chartScrolls = new Map<string, number>()
+/** The scroll that puts a chart's middle (its coordinator) in the middle of the panel. */
+const chartCentre = (el: HTMLElement) => Math.max(0, (el.scrollWidth - el.clientWidth) / 2)
 
 function isEditing(): boolean {
   const el = document.activeElement
-  return !!el && root.contains(el) && (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'text')
+  return !!el && root.contains(el) && ((el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'text') || el.tagName === 'TEXTAREA')
 }
 
 /**
@@ -84,8 +88,13 @@ function restoreScrolls(before: Map<string, number>): void {
   })
 }
 
-function paint(): void {
-  if (isEditing()) {
+/** A memory file open in the editor: the page waits for Save or Cancel, so typing and clicks are never redrawn away. */
+function editingMemory(): boolean {
+  return !!state.setup?.file?.edit
+}
+
+function paint(force = false): void {
+  if (isEditing() || (editingMemory() && !force)) {
     pendingRender = true
     return
   }
@@ -113,8 +122,14 @@ function paint(): void {
   const gitDiff = root.querySelector<HTMLElement>('.gx-diff-scroll')
   if (gitDiff) gitDiffScroll = { key: state.git?.opened ?? '', top: gitDiff.scrollTop, left: gitDiff.scrollLeft }
   const kept = scrollPositions()
+  root.querySelectorAll<HTMLElement>('.tree-chart-scroll[data-chart]').forEach((el) => chartScrolls.set(el.dataset.chart ?? '', el.scrollLeft - chartCentre(el)))
   root.innerHTML = render(state)
   restoreScrolls(kept)
+  // A chart opens on its coordinator; one you scrolled keeps your place, counted from the centre,
+  // so a worker added on either side does not move what you look at.
+  root.querySelectorAll<HTMLElement>('.tree-chart-scroll[data-chart]').forEach((el) => {
+    el.scrollLeft = chartCentre(el) + (chartScrolls.get(el.dataset.chart ?? '') ?? 0)
+  })
   fitMessages()
   root.querySelectorAll<HTMLElement>('[data-column] .column-body').forEach((el) => {
     const key = el.parentElement?.dataset.column
@@ -139,7 +154,7 @@ function paint(): void {
     }
   }
   // A new page size draws once more; the second measure finds the same size.
-  if (!refitting && !state.settings && fitDone()) {
+  if (!refitting && !state.settings && !state.setup && fitDone()) {
     refitting = true
     try {
       paint()
@@ -332,6 +347,16 @@ async function openCard(cardKey: string): Promise<void> {
 
 function toggle<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
+}
+
+/** The setup page's lists again, after a save or delete changed a file. */
+async function reloadSetup(): Promise<void> {
+  const cardKey = state.setup?.card
+  if (!cardKey) return
+  const answer = await orca.plugin.request('board.claudeSetup', { cardKey }, { timeoutMs: 20000 }).catch(() => null)
+  if (!answer?.ok || state.setup?.card !== cardKey) return
+  state.setup = { ...state.setup, data: answer.setup }
+  paint()
 }
 
 async function onAction(el: HTMLElement): Promise<void> {
@@ -597,6 +622,125 @@ async function onAction(el: HTMLElement): Promise<void> {
       state.settings = true
       state.popover = null
       break
+    case 'setup-open': {
+      const cardKey = el.dataset.card ?? ''
+      if (!cardKey) return
+      state.setup = { card: cardKey, page: 'main', loading: true }
+      state.popover = null
+      paint()
+      window.scrollTo(0, 0)
+      const answer = await orca.plugin.request('board.claudeSetup', { cardKey }, { timeoutMs: 20000 }).catch((error: unknown) => ({ ok: false as const, message: (error as Error).message }))
+      if (state.setup?.card !== cardKey) return
+      state.setup = answer.ok ? { ...state.setup, loading: false, data: answer.setup } : { ...state.setup, loading: false, error: answer.message }
+      paint()
+      return
+    }
+    case 'setup-page':
+      if (!state.setup) return
+      state.setup = { ...state.setup, page: (el.dataset.page as SetupPage) ?? 'main', file: null, message: null, query: '' }
+      window.scrollTo(0, 0)
+      break
+    case 'setup-file': {
+      const setup = state.setup
+      const kind = el.dataset.kind === 'instructions' ? 'instructions' : 'memory'
+      const id = el.dataset.id ?? ''
+      if (!setup || !id) return
+      const size = Number(el.dataset.size)
+      const modifiedAt = Number(el.dataset.modified)
+      state.setup = { ...setup, message: null, file: { kind, id, title: el.dataset.title ?? '', where: el.dataset.where ?? '', ...(Number.isFinite(size) ? { size } : {}), ...(modifiedAt > 0 ? { modifiedAt } : {}), loading: true } }
+      paint()
+      window.scrollTo(0, 0)
+      const answer = await orca.plugin.request('board.claudeFile', { cardKey: setup.card, kind, id }, { timeoutMs: 20000 }).catch((error: unknown) => ({ ok: false as const, message: (error as Error).message }))
+      if (state.setup?.file?.id !== id) return
+      state.setup = { ...state.setup, file: { ...state.setup.file, loading: false, ...(answer.ok ? { text: answer.text, truncated: answer.truncated, modifiedAt: answer.modifiedAt } : { error: answer.message }) } }
+      paint()
+      return
+    }
+    case 'memory-edit': {
+      const file = state.setup?.file
+      if (!state.setup || !file || file.kind !== 'memory' || file.truncated) return
+      state.setup = { ...state.setup, message: null, file: { ...file, confirmDelete: false, edit: { draft: file.text ?? '', saving: false } } }
+      paint(true)
+      root.querySelector<HTMLTextAreaElement>('.setup-editor')?.focus()
+      return
+    }
+    case 'memory-cancel': {
+      const file = state.setup?.file
+      if (!state.setup || !file) return
+      state.setup = { ...state.setup, file: { ...file, edit: null, confirmDelete: false } }
+      paint(true)
+      return
+    }
+    case 'memory-save': {
+      const setup = state.setup
+      const file = setup?.file
+      const edit = file?.edit
+      if (!setup || !file || !edit || edit.saving) return
+      const draft = root.querySelector<HTMLTextAreaElement>('.setup-editor')?.value ?? edit.draft
+      state.setup = { ...setup, file: { ...file, edit: { draft, saving: true } } }
+      paint(true)
+      const answer = await orca.plugin
+        .request('board.claudeMemorySave', { cardKey: setup.card, id: file.id, text: draft, modifiedAt: file.modifiedAt ?? 0 }, { timeoutMs: 20000 })
+        .catch((error: unknown) => ({ ok: false as const, message: (error as Error).message }))
+      if (state.setup?.file?.id !== file.id) return
+      state.setup = answer.ok
+        ? { ...state.setup, message: answer.message, file: { ...state.setup.file, text: draft, modifiedAt: answer.modifiedAt, size: answer.size, edit: null } }
+        : { ...state.setup, file: { ...state.setup.file, edit: { draft, saving: false, error: answer.message } } }
+      paint(true)
+      if (answer.ok) void reloadSetup()
+      return
+    }
+    case 'memory-delete-ask': {
+      const file = state.setup?.file
+      if (!state.setup || !file) return
+      state.setup = { ...state.setup, message: null, file: { ...file, confirmDelete: true } }
+      break
+    }
+    case 'memory-delete': {
+      const setup = state.setup
+      const file = setup?.file
+      if (!setup || !file?.confirmDelete || file.deleting) return
+      state.setup = { ...setup, file: { ...file, deleting: true } }
+      paint(true)
+      const answer = await orca.plugin
+        .request('board.claudeMemoryDelete', { cardKey: setup.card, id: file.id }, { timeoutMs: 20000 })
+        .catch((error: unknown) => ({ ok: false, message: (error as Error).message }))
+      if (state.setup?.file?.id !== file.id) return
+      state.setup = answer.ok
+        ? { ...state.setup, page: 'memory', file: null, message: answer.message }
+        : { ...state.setup, message: answer.message, file: { ...state.setup.file, deleting: false, confirmDelete: false } }
+      paint(true)
+      window.scrollTo(0, 0)
+      if (answer.ok) void reloadSetup()
+      return
+    }
+    case 'setup-fold': {
+      const key = el.dataset.group
+      if (!state.setup || !key) return
+      const folded = state.prefs.setupFolded
+      state.prefs = { ...state.prefs, setupFolded: folded.includes(key) ? folded.filter((k) => k !== key) : [...folded, key] }
+      savePrefs()
+      break
+    }
+    case 'setup-search-clear':
+      if (!state.setup) return
+      state.setup = { ...state.setup, query: '' }
+      paint(true)
+      root.querySelector<HTMLInputElement>('[data-action="setup-search"]')?.focus()
+      return
+    case 'setup-raw':
+      if (!state.setup?.file) return
+      state.setup = { ...state.setup, file: { ...state.setup.file, raw: !state.setup.file.raw } }
+      break
+    case 'setup-back':
+      if (!state.setup) return
+      state.setup = state.setup.file ? { ...state.setup, file: null, message: null } : state.setup.page !== 'main' ? { ...state.setup, page: 'main', message: null, query: '' } : null
+      paint(true)
+      return
+    case 'setup-close':
+      state.setup = null
+      paint(true)
+      return
     case 'close-settings':
       state.settings = false
       state.colorPicker = null
@@ -652,6 +796,10 @@ async function onAction(el: HTMLElement): Promise<void> {
       state.prefs = { ...state.prefs, arrange: el.dataset.value === 'project' ? 'project' : 'status' }
       savePrefs()
       break
+    case 'set-tree-style':
+      state.prefs = { ...state.prefs, treeStyle: el.dataset.value === 'chart' ? 'chart' : 'indent' }
+      savePrefs()
+      break
     case 'set-unit':
       state.prefs = { ...state.prefs, unit: el.dataset.value === 'workspace' ? 'workspace' : 'session' }
       savePrefs()
@@ -677,9 +825,18 @@ async function onAction(el: HTMLElement): Promise<void> {
       savePrefs()
       break
     }
+    case 'filter-status': {
+      const column = el.dataset.value as Column | undefined
+      if (!column) return
+      const picked = state.prefs.statuses
+      state.prefs = { ...state.prefs, statuses: picked.includes(column) ? picked.filter((c) => c !== column) : [...picked, column] }
+      state.donePage = 0
+      savePrefs()
+      break
+    }
     case 'filter-reset':
       // Devices have their own button; this resets what the Filter icon holds.
-      state.prefs = { ...state.prefs, project: '', showCleared: false, hiddenProjects: [], hideBots: false }
+      state.prefs = { ...state.prefs, project: '', showCleared: false, hiddenProjects: [], hideBots: false, statuses: [] }
       savePrefs()
       break
     case 'pick-color':
@@ -868,6 +1025,17 @@ root.addEventListener('change', (event) => {
 })
 root.addEventListener('input', (event) => {
   const el = event.target as HTMLInputElement
+  // The memory editor keeps what is typed; nothing is redrawn until Save or Cancel.
+  if (el?.dataset?.action === 'setup-draft') {
+    const edit = state.setup?.file?.edit
+    if (edit) edit.draft = (el as unknown as HTMLTextAreaElement).value
+    return
+  }
+  if (el?.dataset?.action === 'setup-search') {
+    if (state.setup) state.setup = { ...state.setup, query: el.value }
+    paint()
+    return
+  }
   if (el?.dataset?.action !== 'search') return
   state.query = el.value
   state.donePage = 0
@@ -875,6 +1043,11 @@ root.addEventListener('input', (event) => {
 })
 root.addEventListener('keydown', (event) => {
   const el = event.target as HTMLInputElement
+  if (event.key === 'Escape' && el?.dataset?.action === 'setup-search' && state.setup?.query) {
+    state.setup = { ...state.setup, query: '' }
+    paint()
+    return
+  }
   if (event.key === 'Escape' && el?.dataset?.action === 'search' && state.query) {
     state.query = ''
     state.donePage = 0

@@ -1,7 +1,13 @@
 import { assert, test } from 'orca/testing'
-import { assertAllowed, createCliRunner, parseAnswer, setWorkspaceStatus, showTerminal, switchTerminal } from './cli'
+import { activateWorkspace, assertAllowed, createCliRunner, parseAnswer, setWorkspaceStatus, showTerminal, switchTerminal } from './cli'
 import { parseMemory, parseRepoIcons, visibleTerminalsOf } from './cli'
 import { fakeCli } from './testing/fixtures'
+
+test('a workspace is activated by an Orca selector only, never a folder one', () => {
+  const run = fakeCli({ environments: [] })
+  assert.throws(() => activateWorkspace(run, 'folder:abc'), /Unexpected workspace/)
+  assert.throws(() => activateWorkspace(run, '--environment'), /Unexpected workspace/)
+})
 
 test('only reading, switching and setting a board status are allowed', () => {
   assertAllowed(['worktree', 'ps', '--limit', '1000'])
@@ -11,6 +17,8 @@ test('only reading, switching and setting a board status are allowed', () => {
   assert.throws(() => assertAllowed(['bot', 'chats', '--bot', 'Tukang Bot']), /only runs orca bot chats open/)
   assert.throws(() => assertAllowed(['bot', 'reply', '--text', 'x']), /does not run/)
   assert.throws(() => assertAllowed(['bot', 'chats', 'open', 's-1', '--bot', 'x', '--message', 'hi']), /does not pass --message/)
+  assertAllowed(['worktree', 'activate', '--worktree', 'identity:wt2:local:x', '--json'])
+  assert.throws(() => assertAllowed(['worktree', 'activate', '--worktree', 'x', '--environment', 'srv']), /does not pass --environment/)
   assertAllowed(['worktree', 'set', '--worktree', 'identity:x', '--workspace-status', 'in-review'])
   assertAllowed(['terminal', 'show', '--terminal', 'term_1'])
   assertAllowed(['orchestration', 'run-list', '--full'])

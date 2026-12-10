@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { agentActivity, agentColumn, aggregateColumn, hasAddresslessAgents, parseAsleep, localLabelFromCpu, prettyHostName, probeTargets, readHost, STALE_AFTER_MS, waitOf } from './model'
+import { agentActivity, agentColumn, aggregateColumn, hasAddresslessAgents, isBackground, parseAsleep, localLabelFromCpu, prettyHostName, probeTargets, readHost, STALE_AFTER_MS, waitOf } from './model'
 import { agent, MIN, NOW, ps, worktree } from './testing/fixtures'
 
 test('each agent lands in the column its real status says', () => {
@@ -153,6 +153,22 @@ test('activity: the question or permission a waiting agent asks; what a working 
   assert.deepEqual(agentActivity(tool, 'running'), { activity: 'Bash: npm test', activityKind: 'tool' })
   assert.deepEqual(agentActivity(tool, 'stale'), { activity: '', activityKind: '' }, 'an old tool says nothing about now')
   assert.deepEqual(agentActivity(agent({ pane: 'd', state: 'done' }), 'done'), { activity: '', activityKind: '' })
+})
+
+test('background: answered, yet a shell or subagent it started still runs (as Orca read it on 10 Dec 2026)', () => {
+  // Orca's "monitoring": the main turn is done, Claude says what still runs.
+  const shell = { ...agent({ pane: 'e', state: 'working', status: 'monitoring', program: { state: 'working', message: '1 shell still running' } }), mainAgent: { state: 'done' } }
+  assert.equal(isBackground(shell), true)
+  assert.deepEqual(agentActivity(shell, 'running'), { activity: '1 shell still running', activityKind: 'background' })
+  // Listed otherwise, the main turn done while it still works says the same.
+  const quiet = { ...agent({ pane: 'f', state: 'working', program: { state: 'working', message: 'Monitoring background tasks' } }), mainAgent: { state: 'done' } }
+  assert.equal(agentActivity(quiet, 'running').activityKind, 'background')
+  // Main done, its status done too, Orca unsure: nothing claimed.
+  const unsure = { ...agent({ pane: 'g', state: 'working', status: 'unverifiable', program: { state: 'done', message: '' } }), mainAgent: { state: 'done' } }
+  assert.equal(isBackground(unsure), false)
+  // Still on its own turn: ordinary work.
+  const turn = { ...agent({ pane: 'h', state: 'working', program: { state: 'working', message: 'Reading files' } }), mainAgent: { state: 'working' } }
+  assert.deepEqual(agentActivity(turn, 'running'), { activity: 'Reading files', activityKind: 'tool' })
 })
 
 test('a session Orca put to sleep: found by its kept tab, openable, marked asleep', () => {

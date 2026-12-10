@@ -73,8 +73,10 @@ export function worktree(spec: WorktreeSpec): Record<string, unknown> {
     isActive: spec.active ?? false,
     workspaceStatus: spec.status ?? 'in-progress',
     lastActivityAt: NOW - 60 * MIN,
-    identity: { key: `wt2:local:${spec.id}` },
-    address: { environment: 'local', worktree: `identity:wt2:local:${spec.id}` },
+    // As Orca names them: a git workspace by its identity, a folder workspace by `folder:<id>`.
+    ...(spec.kind === 'folder-workspace'
+      ? { address: { environment: 'local', worktree: `folder:${spec.id}` } }
+      : { identity: { key: `wt2:local:${spec.id}` }, address: { environment: 'local', worktree: `identity:wt2:local:${spec.id}` } }),
     ...(spec.bot ? { bot: spec.bot, botHome: true } : {}),
     agents: spec.agents
   }
@@ -92,6 +94,8 @@ export function fakeCli(answers: {
   set?: (args: readonly string[]) => CliAnswer
   switch?: (args: readonly string[]) => CliAnswer
   launch?: (args: readonly string[]) => CliAnswer
+  /** `worktree activate`; by default Orca opens the workspace. */
+  activate?: (args: readonly string[]) => CliAnswer
   /** `bot chats open`; by default Orca shows the chat (focused: true). */
   botOpen?: (args: readonly string[]) => CliAnswer
   /** agentWait per terminal handle; a handle missing here is not waiting. */
@@ -125,6 +129,7 @@ export function fakeCli(answers: {
     if (command === 'agent launch') return answers.launch ? answers.launch(args) : ok({ outcome: { kind: 'terminal' } })
     if (command === 'bot chats' && args[2] === 'open') return answers.botOpen ? answers.botOpen(args) : ok({ bot: args[args.indexOf('--bot') + 1], chatId: args[3], sessionId: args[3], focused: true })
     if (command === 'file diff') return ok({ opened: true })
+    if (command === 'worktree activate') return answers.activate ? answers.activate(args) : ok({ activated: true })
     if (command === 'terminal show') {
       const handle = args[args.indexOf('--terminal') + 1]
       return ok({ terminal: { handle, agentWait: answers.waits?.[handle] ?? null } })

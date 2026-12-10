@@ -2,14 +2,15 @@
 // opt-in sync. Orca-free except for the injected dependencies, so tests run it with fakes.
 import type { HostPoint, HostSystem } from './protocol'
 import { latestReading, readerKeys, type RemoteReading } from './beacon'
-import type { BoardConfig, Card, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
+import type { MemoryChange } from './claude-setup'
+import type { BoardConfig, Card, ClaudeFileKind, ClaudeSetup, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
 import { isChanged, readBranches, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
 import { DEFAULT_SYNC } from './protocol'
 import { DEVICE_COLORS, prettyHostName, hasAddresslessAgents, parseAsleep, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
 import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead, listPlugins, pluginLogs } from './cli'
 import type { MacMemory } from './mac-memory'
 import type { StarSource } from './star'
-import { launchAgent, listTerminals, openBotChat, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
+import { activateWorkspace, launchAgent, listTerminals, openBotChat, listWorkspaceTerminals, listEnvironments, listRuns, listWorkers, readWorktrees, setWorkspaceStatus, showTerminal, switchTerminal, type CliRunner } from './cli'
 import { linkHost, parseRuns, parseWorkers, type Orchestration } from './runs'
 import { visibleTerminalsOf } from './cli'
 import { texts } from './i18n'
@@ -36,6 +37,15 @@ export interface StatusBarItem {
   tooltip: string
 }
 
+export interface ClaudeReader {
+  setup(workspace: string): Promise<ClaudeSetup>
+  file(workspace: string, kind: ClaudeFileKind, id: string): Promise<{ text: string; truncated: boolean; modifiedAt: number } | null>
+  /** Saves a memory file you edited in the panel; refused when it changed since it was read. */
+  saveMemory(workspace: string, id: string, text: string, modifiedAt: number): Promise<MemoryChange>
+  /** Deletes a memory file and its line in MEMORY.md. */
+  deleteMemory(workspace: string, id: string): Promise<{ ok: true; removedFromIndex: number } | { ok: false; reason: string }>
+}
+
 export interface BoardDeps {
   run: CliRunner
   store: Store
@@ -58,6 +68,8 @@ export interface BoardDeps {
   star?: StarSource
   /** CPU busy on this Mac, measured; null when it cannot be read. */
   cpu?: () => Promise<number | null>
+  /** Reads Claude Code's own setup and files for a workspace on this Mac (src/claude-setup.ts). */
+  claude?: ClaudeReader
 }
 
 /** Plugins on a paired server checked for one that writes its CPU and RAM: often while none does, so an install shows soon. */
@@ -868,8 +880,11 @@ export function createBoard(deps: BoardDeps) {
     const t = texts(config?.language)
     if (!host || !terminal) {
       const card = orderedHosts().flatMap((h) => h.read?.cards ?? []).find((c) => c.key === cardKey)
-      if (card?.bot) return openBot(card)
-      if (card?.chat) return { ok: false, message: t.chatNoOpen(placeOf(card)) }
+      if (card?.bot) {
+        const answer = await openBot(card)
+        return answer.ok ? answer : ((await openChatWorkspace(card)) ?? answer)
+      }
+      if (card?.chat) return (await openChatWorkspace(card)) ?? { ok: false, message: t.chatNoOpen(placeOf(card)) }
       return { ok: false, message: t.noTerminal }
     }
     if (host.state === 'offline') return { ok: false, message: t.deviceOffline }
@@ -920,6 +935,21 @@ export function createBoard(deps: BoardDeps) {
     return [...new Set([card.project, card.workspace].filter(Boolean))].join(' › ')
   }
 
+  /**
+   * A chat Orca has no command to show (a bot's worker, or a chat outside any bot): its workspace
+   * opens instead, where the chat is one of its tabs. Git workspaces on this Mac only: Orca's CLI
+   * cannot open a folder workspace. Null when it cannot be done.
+   */
+  async function openChatWorkspace(card: Card): Promise<{ ok: boolean; message?: string } | null> {
+    const host = hosts.get(card.hostKey)
+    const selector = host?.read?.selectors[card.workspaceKey]
+    if (!host || host.environment || host.state === 'offline' || !selector || selector.startsWith('folder:')) return null
+    const answer = await activateWorkspace(run, selector).catch(() => null)
+    if (!answer?.ok) return null
+    opened(card.key)
+    return { ok: true, message: texts(config?.language).chatWorkspaceOpened }
+  }
+
   /** A bot's chat: Orca's own `bot chats open --focus` makes it the active tab in its window. */
   async function openBot(card: Card): Promise<{ ok: boolean; message?: string }> {
     const t = texts(config?.language)
@@ -950,6 +980,65 @@ export function createBoard(deps: BoardDeps) {
   }
 
   /** The card's workspace folder on this Mac, or why its git cannot be read. */
+  /** The folder of a Claude session on this Mac, for its setup page; or why there is none. */
+  function claudePlace(cardKey: string): { cwd: string; reader: ClaudeReader } | { message: string } {
+    const t = texts(config?.language)
+    const host = orderedHosts().find((h) => h.read?.cards.some((c) => c.key === cardKey))
+    const card = host?.read?.cards.find((c) => c.key === cardKey)
+    if (!host || !card) return { message: t.claudeMissing }
+    if (host.environment || !deps.claude) return { message: t.claudeOnlyHere }
+    if (card.agent !== 'claude') return { message: t.claudeOnlyClaude }
+    const cwd = host.read?.paths[card.workspaceKey]
+    if (!cwd) return { message: t.claudeMissing }
+    return { cwd, reader: deps.claude }
+  }
+
+  async function claudeSetup(cardKey: string): Promise<{ ok: true; setup: ClaudeSetup } | { ok: false; message: string }> {
+    await loadConfig()
+    const place = claudePlace(cardKey)
+    if ('message' in place) return { ok: false, message: place.message }
+    try {
+      return { ok: true, setup: await place.reader.setup(place.cwd) }
+    } catch (error) {
+      log(`claude setup failed: ${(error as Error).message}`)
+      return { ok: false, message: texts(config?.language).claudeMissing }
+    }
+  }
+
+  async function claudeMemorySave(cardKey: string, id: string, text: string, modifiedAt: number): Promise<{ ok: true; modifiedAt: number; size: number; message: string } | { ok: false; message: string }> {
+    await loadConfig()
+    const t = texts(config?.language)
+    const place = claudePlace(cardKey)
+    if ('message' in place) return { ok: false, message: place.message }
+    const answer = await place.reader.saveMemory(place.cwd, id, text, modifiedAt).catch(() => ({ ok: false as const, reason: 'failed' as const }))
+    if (answer.ok) {
+      log(`memory saved: ${id.slice(2)}`)
+      return { ok: true, modifiedAt: answer.modifiedAt, size: answer.size, message: t.memorySaved }
+    }
+    return { ok: false, message: answer.reason === 'changed' ? t.memoryChanged : answer.reason === 'too-large' ? t.memoryTooLarge : answer.reason === 'missing' ? t.claudeFileMissing : t.memorySaveFailed }
+  }
+
+  async function claudeMemoryDelete(cardKey: string, id: string): Promise<{ ok: boolean; message: string }> {
+    await loadConfig()
+    const t = texts(config?.language)
+    const place = claudePlace(cardKey)
+    if ('message' in place) return { ok: false, message: place.message }
+    const answer = await place.reader.deleteMemory(place.cwd, id).catch(() => ({ ok: false as const, reason: 'failed' }))
+    if (answer.ok) {
+      log(`memory deleted: ${id.slice(2)}`)
+      return { ok: true, message: t.memoryDeleted(id.slice(2), answer.removedFromIndex > 0) }
+    }
+    return { ok: false, message: answer.reason === 'index' ? t.memoryIndexKept : answer.reason === 'missing' ? t.claudeFileMissing : t.memoryDeleteFailed }
+  }
+
+  async function claudeFile(cardKey: string, kind: ClaudeFileKind, id: string): Promise<{ ok: true; text: string; truncated: boolean; modifiedAt: number } | { ok: false; message: string }> {
+    await loadConfig()
+    const place = claudePlace(cardKey)
+    if ('message' in place) return { ok: false, message: place.message }
+    const answer = await place.reader.file(place.cwd, kind, id).catch(() => null)
+    return answer ? { ok: true, ...answer } : { ok: false, message: texts(config?.language).claudeFileMissing }
+  }
+
   function gitPlace(cardKey: string): { host: HostRuntime; card: Card; cwd: string } | { message: string } {
     const t = texts(config?.language)
     const host = orderedHosts().find((h) => h.read?.cards.some((c) => c.key === cardKey))
@@ -1092,6 +1181,10 @@ export function createBoard(deps: BoardDeps) {
     gitStage,
     star,
     icon,
+    claudeSetup,
+    claudeFile,
+    claudeMemorySave,
+    claudeMemoryDelete,
     setConfig,
     syncPreview,
     syncApply,
