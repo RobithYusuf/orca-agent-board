@@ -106,6 +106,8 @@ export function fakeCli(answers: {
   workers?: Record<string, { runId: string; agentTerminalHandle: string }[]>
   /** The terminals on screen in this Mac's Orca window (several when it is split), asked on every call. */
   focused?: () => string | string[] | null
+  /** `terminal list` rows (handle, tabId, leafId, connected), asked on every call. */
+  terminals?: () => Record<string, unknown>[]
   /** `diagnostics memory` per environment (`local` for this Mac). */
   memory?: Record<string, unknown>
   /** `plugin list` rows per environment, and `plugin logs` lines per `environment|pluginKey`. */
@@ -147,7 +149,7 @@ export function fakeCli(answers: {
       })
       const list = Array.isArray(on) ? on : [on]
       const root = list.length > 1 ? { type: 'split', direction: 'horizontal', first: group(list[0], 1), second: group(list[1], 2) } : group(list[0], 1)
-      return ok({ terminals: [], visualLayouts: [{ worktreeId: 'w', root }] })
+      return ok({ terminals: answers.terminals?.() ?? [], visualLayouts: [{ worktreeId: 'w', root }] })
     }
     if (command === 'diagnostics memory') {
       const answer = answers.memory?.[env ?? 'local']

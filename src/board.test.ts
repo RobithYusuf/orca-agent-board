@@ -783,3 +783,31 @@ test('CPU: measured on this Mac; a paired server shows none until its own Agent 
   snap = await read()
   assert.equal(snap.hosts[0].system!.history.length, 1, 'readings older than 30 minutes are dropped')
 })
+
+test('a running session Orca lists without its terminal address: found by its tab, green when on screen (seen 11 Dec 2026)', async () => {
+  // worktree ps: hasLivePty true, no address. terminal list: its tab and leaf, connected.
+  let rows: Record<string, unknown>[] = []
+  const cli = fakeCli({
+    environments: [],
+    focused: () => 'term_live',
+    terminals: () => rows,
+    ps: { local: ps([worktree({ id: 'w1', active: true, agents: [{ ...agent({ pane: 'tabA:leafA', state: 'done', address: null }), hasLivePty: true }] })]) }
+  })
+  let t = NOW
+  const board = createBoard({ run: cli, store: memoryStore(), now: () => t, localLabel: 'M1 Max', post: () => undefined, statusBar: () => undefined, log: () => undefined })
+  const snap = async () => board.snapshotFor({ watch: true })
+  await board.tick()
+  assert.deepEqual((await snap()).here, [], 'its terminal is not known yet')
+  // The same screen; Orca's terminal list now names the tab's terminal. Before, the board kept
+  // its first answer for as long as the screen did not change.
+  rows = [{ handle: 'term_live', tabId: 'tabA', leafId: 'leafA', connected: true, orphaned: false }]
+  for (let i = 0; i < 4; i++) {
+    t += 5000
+    await board.tick()
+  }
+  const after = await snap()
+  assert.deepEqual(after.here, ['local|tabA:leafA'])
+  const card = after.cards.find((c) => c.key === 'local|tabA:leafA')!
+  assert.equal(card.canOpen, true, 'its terminal can be shown again')
+  assert.equal(card.sleeping, undefined, 'a connected terminal is not asleep')
+})

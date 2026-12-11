@@ -6,7 +6,7 @@ import type { MemoryChange } from './claude-setup'
 import type { BoardConfig, Card, ClaudeFileKind, ClaudeSetup, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
 import { isChanged, readBranches, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
 import { DEFAULT_SYNC } from './protocol'
-import { DEVICE_COLORS, prettyHostName, hasAddresslessAgents, parseAsleep, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
+import { DEVICE_COLORS, prettyHostName, hasAddresslessAgents, parseAsleep, parseLivePanes, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
 import { listRepos, parseMemory, parseRepoIcons, readMemory, type MemoryRead, listPlugins, pluginLogs } from './cli'
 import type { MacMemory } from './mac-memory'
 import type { StarSource } from './star'
@@ -429,11 +429,11 @@ export function createBoard(deps: BoardDeps) {
     }
   }
 
-  /** Slept sessions' kept tabs, read only while some agent has no terminal address. */
-  async function readAsleep(result: unknown, environment: string | null): Promise<Record<string, string>> {
-    if (!hasAddresslessAgents(result)) return {}
+  /** Terminals by tab for agents listed without a terminal address: slept ones (kept, not connected) and live ones. Read only while some agent has none. */
+  async function readPanes(result: unknown, environment: string | null): Promise<{ asleep: Record<string, string>; live: Record<string, string> }> {
+    if (!hasAddresslessAgents(result)) return { asleep: {}, live: {} }
     const answer = await listTerminals(run, environment).catch(() => null)
-    return answer?.ok ? parseAsleep(answer.result) : {}
+    return answer?.ok ? { asleep: parseAsleep(answer.result), live: parseLivePanes(answer.result) } : { asleep: {}, live: {} }
   }
 
   function refreshHost(host: HostRuntime): Promise<void> {
@@ -445,12 +445,12 @@ export function createBoard(deps: BoardDeps) {
       if (answer.ok) {
         // Settings first: alerts and git reads below follow what is stored, not the defaults.
         await loadConfig()
-        const [waits, , asleep] = await Promise.all([
+        const [waits, , panes] = await Promise.all([
           probeWaits(probeTargets(answer.result), host.environment),
           refreshOrchestration(host),
-          readAsleep(answer.result, host.environment)
+          readPanes(answer.result, host.environment)
         ])
-        const read = readHost(host.key, answer.result, now(), waits, asleep)
+        const read = readHost(host.key, answer.result, now(), waits, panes.asleep, panes.live)
         const linked = linkHost(host.key, read.cards, read.terminals, host.orchestration)
         host.read = { ...read, cards: linked.cards, runs: linked.runs }
         // The first read, or one naming another workspace on screen: the green card follows now.
@@ -518,14 +518,18 @@ export function createBoard(deps: BoardDeps) {
       if (!answer?.ok) return
       const handles = visibleTerminalsOf(answer.result)
       const seen = handles.join(' ')
-      if (seen === screenSeen) return
+      const terminals = hosts.get('local')?.read?.terminals ?? {}
+      const keys = handles.flatMap((handle) => Object.keys(terminals).filter((key) => terminals[key] === handle))
+      // The same screen can still find its card later: a session that just started, or one whose
+      // terminal Orca named only at a later read. So the cards are matched again at every read.
+      const moved = seen !== screenSeen
+      if (!moved && keys.join(' ') === screenKeys.join(' ')) return
       screenSeen = seen
       // The open tab is no terminal (a browser, a file, this board): keep the mark.
       if (handles.length === 0) return
-      const terminals = hosts.get('local')?.read?.terminals ?? {}
-      screenKeys = handles.flatMap((handle) => Object.keys(terminals).filter((key) => terminals[key] === handle))
+      screenKeys = keys
       // The screen moved away from the card opened from the board.
-      if (pinned && !screenKeys.includes(pinned)) pinned = null
+      if (moved && pinned && !screenKeys.includes(pinned)) pinned = null
       publish()
     })().finally(() => {
       focusInflight = null

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { agentActivity, agentColumn, aggregateColumn, hasAddresslessAgents, isBackground, parseAsleep, localLabelFromCpu, prettyHostName, probeTargets, readHost, STALE_AFTER_MS, waitOf } from './model'
+import { agentActivity, agentColumn, aggregateColumn, hasAddresslessAgents, isBackground, parseAsleep, parseLivePanes, localLabelFromCpu, prettyHostName, probeTargets, readHost, STALE_AFTER_MS, waitOf } from './model'
 import { agent, MIN, NOW, ps, worktree } from './testing/fixtures'
 
 test('each agent lands in the column its real status says', () => {
@@ -195,4 +195,11 @@ test('a session Orca put to sleep: found by its kept tab, openable, marked aslee
   const ended = read.cards.find((c) => c.key === 'local|tab2:leaf2')!
   assert.equal(ended.sleeping, undefined)
   assert.equal(ended.canOpen, false)
+  // The live one, by its tab, when Orca leaves out a running session's address.
+  assert.deepEqual(parseLivePanes({ terminals: [{ handle: 'term_live', tabId: 'tab3', leafId: 'leaf3', connected: true }, { handle: 'term_slept', tabId: 'tab1', leafId: 'leaf1', connected: false }] }), { 'tab3:leaf3': 'term_live' })
+  const running = { ...agent({ pane: 'tab3:leaf3', state: 'done', address: null }), hasLivePty: true }
+  const live = readHost('local', ps([worktree({ id: 'w3', agents: [running] })]), NOW, {}, {}, { 'tab3:leaf3': 'term_live' })
+  assert.equal(live.terminals['local|tab3:leaf3'], 'term_live')
+  assert.equal(live.cards[0].canOpen, true)
+  assert.equal(live.cards[0].sleeping, undefined)
 })
