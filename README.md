@@ -71,18 +71,21 @@ Every card has:
 
 The session you are looking at in Orca has a green outline. A desktop notification tells you when an agent starts needing you.
 
+Cards stay still under the pointer. While it moves over the board, their order holds; it catches up when the pointer leaves or rests for 3 seconds. Statuses still update, and a card whose status changes moves to its new column at once. A click opens only the card it was pressed on.
+
 <br clear="right">
 
 ## Usage
 
 1. **Open it.** Pick Agent Board in Orca's right sidebar. Widen the sidebar and Needs you, Running and No update sit side by side, with Done below them as one-line rows; for a full tab, choose **Agent Board (wide view)** from the tab bar's `+` menu.
 2. **Jump to a session.** Click a card. For a session on a paired server, Orca picks the window: that server's own Orca window when one is open there, otherwise this one. A session whose terminal has closed offers **Open a new agent here**: a new agent of the same kind in the same workspace. It starts a fresh conversation; the old one does not continue.
-3. **Hand a session to another agent.** Point at a card and press the copy icon under its arrow. Four lines go on the clipboard: the session, where it runs, its terminal and session id, and the `orca terminal read|send` command that reaches it. Paste them in an orchestrator's chat.
-4. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
-5. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to show only some statuses (Needs you, Running, No update, Done), pick a project, hide projects or hide Orca Bots and chats.
-6. **Check your machines.** The **Devices** icon (laptop) lists every device on one line: CPU, RAM and a health mark. Click one for its charts and details, untick it to hide its cards; the pin keeps the list open.
-7. **Change the view.** The two icons in the middle switch between the **kanban** and the **agent tree**; in kanban, the grid icon beside them opens **View** (by status or by project, per session or per workspace).
-8. **Settings** (gear): device names and colors, language (English or Indonesian), notifications, the git preview, and the optional sync.
+3. **Pin a session.** Point at a card and press the pin beside its arrow. It stays at the top of its column, in the order you pinned, and shows even after you clear it from Orca's sidebar. Press the pin again to let go; a session that has closed lets go of its pin by itself.
+4. **Hand a session to another agent.** Point at a card and press the copy icon under its arrow. Four lines go on the clipboard: the session, where it runs, its terminal and session id, and the `orca terminal read|send` command that reaches it. Paste them in an orchestrator's chat.
+5. **See its changes.** Click the `±N` chip on a card: its staged and changed files and its commits open under the card. Click a commit for its files, a file for its diff.
+6. **Find something.** Type in the search box (sessions, workspaces, devices), or open **Filter** (funnel icon) to show only some statuses (Needs you, Running, No update, Done), pick a project, hide projects or hide Orca Bots and chats.
+7. **Check your machines.** The **Devices** icon (laptop) lists every device on one line: CPU, RAM and a health mark. Click one for its charts and details, untick it to hide its cards; the pin keeps the list open.
+8. **Change the view.** The two icons in the middle switch between the **kanban** and the **agent tree**; in kanban, the grid icon beside them opens **View** (by status or by project, per session or per workspace).
+9. **Settings** (gear): device names and colors, language (English or Indonesian), notifications, the git preview, and the optional sync.
 
 The quiet **Star on GitHub** at the foot of the board stars this repository with your GitHub CLI (`gh`) when you have it, or opens this page.
 
@@ -94,7 +97,7 @@ Hover a Claude card on this Mac and press the sliders icon: the board shows what
 - **Instructions**: the `CLAUDE.md` files Claude reads there.
 - **Connectors (MCP)**, **Skills**, **Plugins** and **Hooks**: what is on and where it is set.
 
-Each list has a filter box, and each group closes from its heading.
+Each list has a filter box, and each group closes from its heading. On Memory and CLAUDE.md the filter also looks inside the files: a file found by its text shows the line the words stand in.
 
 Apart from saving or deleting a memory file you chose, it only reads. An MCP server's command, address and keys never reach the panel, nor any hook's command.
 
@@ -290,7 +293,7 @@ The worker lives in `src/` (`worker.ts` wires it up, `board.ts` holds the state,
 
 ## Ringkasan (Bahasa Indonesia)
 
-Agent Board menampilkan semua sesi agent di Orca sebagai papan kanban: Mac ini dan setiap server Orca yang dipasangkan, dengan label perangkat di tiap kartu. Kolomnya mengikuti status agent (Perlu kamu, Sedang jalan, Tanpa update, Selesai). Ada pratinjau git di bawah kartu (perubahan, commit, diff, stage), mode pohon agent, tampilan lebar, CPU, RAM dan kesehatan tiap perangkat (angka terukur, bukan perkiraan), filter, notifikasi, dan sinkron ke Workspace board Orca (mati secara bawaan). Ikon salin di kartu menyalin empat baris (sesi, tempatnya, terminal dan id sesi, serta perintah `orca terminal read|send`) untuk ditempel di chat orchestrator. Sesi yang terminalnya sudah tertutup menawarkan **Buka agent baru di sini**: agent baru dengan jenis yang sama di workspace yang sama, dengan percakapan baru. Daftar branch dan worktree di pratinjau git hanya untuk melihat commit, tanpa checkout. Commit yang belum di-push diberi tanda ↑, branch dan salinannya di server tampil bersebelahan (`main`, `origin/main`), file bisa ditampilkan sebagai pohon folder, ikon jam di baris file menampilkan riwayat commit file itu (termasuk setelah rename), dan pesan commit yang dibuka tampil satu baris (lengkapnya di tooltip atau lewat Selengkapnya). Plugin tidak pernah mengirim pesan ke agent atau menutup sesi. Bahasa antarmuka bisa diganti ke Indonesia di Settings.
+Agent Board menampilkan semua sesi agent di Orca sebagai papan kanban: Mac ini dan setiap server Orca yang dipasangkan, dengan label perangkat di tiap kartu. Kolomnya mengikuti status agent (Perlu kamu, Sedang jalan, Tanpa update, Selesai). Ada pratinjau git di bawah kartu (perubahan, commit, diff, stage), mode pohon agent, tampilan lebar, CPU, RAM dan kesehatan tiap perangkat (angka terukur, bukan perkiraan), filter, notifikasi, dan sinkron ke Workspace board Orca (mati secara bawaan). Kartu sesi bisa disematkan (ikon pin di samping panah): tetap paling atas di kolomnya, juga setelah dibersihkan dari sidebar Orca. Selama kursor bergerak di atas papan urutan kartu ditahan, dan klik hanya membuka kartu tempat tombol mouse ditekan, supaya tidak salah klik. Ikon salin di kartu menyalin empat baris (sesi, tempatnya, terminal dan id sesi, serta perintah `orca terminal read|send`) untuk ditempel di chat orchestrator. Sesi yang terminalnya sudah tertutup menawarkan **Buka agent baru di sini**: agent baru dengan jenis yang sama di workspace yang sama, dengan percakapan baru. Daftar branch dan worktree di pratinjau git hanya untuk melihat commit, tanpa checkout. Commit yang belum di-push diberi tanda ↑, branch dan salinannya di server tampil bersebelahan (`main`, `origin/main`), file bisa ditampilkan sebagai pohon folder, ikon jam di baris file menampilkan riwayat commit file itu (termasuk setelah rename), dan pesan commit yang dibuka tampil satu baris (lengkapnya di tooltip atau lewat Selengkapnya). Plugin tidak pernah mengirim pesan ke agent atau menutup sesi. Bahasa antarmuka bisa diganti ke Indonesia di Settings.
 
 Keamanan: repo yang dibuka tidak bisa membuat board menjalankan program. Filter git (clean, smudge, process) yang ditanam di config repo dimatikan sebelum setiap baca dan stage, sedangkan filter global milikmu dan Git LFS tetap jalan. Pengecualiannya: kalau config repo mengatur Git LFS (extension, transfer agent, program ssh, askpass, atau credential), LFS ikut dimatikan dan board tidak melakukan stage di repo itu. Submodule hanya ditampilkan sebagai id commit. Git selalu dikunci ke folder workspace itu sendiri (`core.worktree` diabaikan). `git` dan `gh` hanya dijalankan dari folder instalasinya, dan program yang dijalankan board tidak mewarisi variabel yang bisa menyisipkan kode (`NODE_OPTIONS`, `DYLD_*`, `BASH_ENV`, `GIT_*`, variabel Xcode dan launcher Orca). Setiap permintaan dari panel dibatasi ukurannya.
 

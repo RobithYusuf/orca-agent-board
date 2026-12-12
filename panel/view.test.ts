@@ -3,7 +3,7 @@ import { newGitUi, reflow, treeRows } from './git-view'
 import type { Card, Snapshot } from '../src/protocol'
 import { DEFAULT_SYNC } from '../src/protocol'
 import { agoText, durationText, texts } from '../src/i18n'
-import { bytes, bytesShort, cardMeta, chatRef, cardPlace, chart, DEFAULT_PREFS, deviceHealth, installCommand, filtersActive, normalizePrefs, ramFigure, readable, render, treeGroups, visibleCards, workspaceItems, type UiState } from './view'
+import { bytes, bytesShort, cardMeta, chatRef, cardPlace, chart, DEFAULT_PREFS, deviceHealth, installCommand, filtersActive, marked, MAX_PINS, normalizePrefs, orderOf, placing, ramFigure, readable, render, sortCards, treeGroups, visibleCards, workspaceItems, type UiState } from './view'
 
 const NOW = Date.UTC(2026, 11, 7, 12)
 
@@ -636,7 +636,7 @@ test('stored preferences: anything missing, of another type or oversized becomes
   assert.deepEqual(normalizePrefs(null), DEFAULT_PREFS)
   assert.deepEqual(normalizePrefs({ mode: 'x', arrange: 3, unit: [], hostsOff: 'local', project: {}, showCleared: 'yes', collapsed: { a: 1 }, treeToggled: 7, ramMode: 'all', diffWrap: 0 }), DEFAULT_PREFS)
   const kept = normalizePrefs({ mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro', 4, null], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, statuses: ['needs'], diffWrap: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], extra: 'dropped' })
-  assert.deepEqual(kept, { mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro'], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, statuses: ['needs'], diffWrap: false, gitTree: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], treeStyle: 'indent', setupFolded: [] })
+  assert.deepEqual(kept, { mode: 'tree', arrange: 'project', unit: 'workspace', hostsOff: ['env-pro'], project: 'backend', showCleared: true, hiddenProjects: ['infra'], hideBots: true, statuses: ['needs'], diffWrap: false, gitTree: false, ramMode: 'used', pinDevices: true, collapsed: ['done'], treeToggled: ['g1'], treeStyle: 'indent', setupFolded: [], pinned: [] })
   const many = normalizePrefs({ collapsed: Array.from({ length: 5000 }, (_, i) => `k${i}`), hiddenProjects: ['x'.repeat(5000), 'ok'] })
   assert.equal(many.collapsed.length, 500)
   assert.deepEqual(many.hiddenProjects, ['ok'])
@@ -968,8 +968,9 @@ test('a memory file: Edit and Delete under its path; the index cannot be deleted
 })
 
 test('setup lists: a filter box, groups that open and close, filtering opens every group with a match', () => {
+  // The worker found nothing inside the files for these words.
   const page = (setup: { query?: string; folded?: string[] }) =>
-    render(ui({ prefs: { ...DEFAULT_PREFS, setupFolded: setup.folded ?? [] }, setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, query: setup.query } }))
+    render(ui({ prefs: { ...DEFAULT_PREFS, setupFolded: setup.folded ?? [] }, setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, query: setup.query, found: { kind: 'memory', query: (setup.query ?? '').trim(), hits: {} } } }))
   const all = page({})
   assert.ok(all.includes('data-action="setup-search"'))
   assert.ok(all.includes('data-action="setup-fold" data-group="memory:feedback" aria-expanded="true"'))
@@ -1008,4 +1009,81 @@ test('a card whose agent answered but still runs a shell says Background', () =>
   const bg = card('b', 'running', { activity: '1 shell still running', activityKind: 'background' })
   const html = render(ui({ snapshot: snapshot([bg]) }))
   assert.ok(html.includes('card-doing is-background') && html.includes('<span class="bg-kind">Background</span> 1 shell still running'))
+})
+
+test('pinned cards: first in their own column, in the order pinned; a cleared one still shows', () => {
+  const cards = [
+    card('r1', 'running', { lastActiveAt: NOW - 1000 }),
+    card('r2', 'running', { lastActiveAt: NOW - 9000 }),
+    card('r3', 'running', { lastActiveAt: NOW - 5000 }),
+    card('d1', 'done', { lastActiveAt: NOW - 1000 }),
+    card('d2', 'done', { lastActiveAt: NOW - 9000, listed: false })
+  ]
+  const keys = (list: { key: string }[]) => list.map((c) => c.key.replace('local|', ''))
+  assert.deepEqual(keys(sortCards(cards)), ['r1', 'r3', 'r2', 'd1', 'd2'], 'unpinned: latest activity first')
+  const pins = placing({ pinned: ['local|d2', 'local|r2', 'local|r3'] })
+  assert.deepEqual(keys(sortCards(cards, pins)), ['r2', 'r3', 'r1', 'd2', 'd1'], 'a pin never moves a card out of its column')
+  const prefs = { ...DEFAULT_PREFS, pinned: ['local|d2'] }
+  assert.ok(visibleCards(snapshot(cards), prefs).some((c) => c.key === 'local|d2'), 'cleared in Orca, pinned here: it stays')
+  assert.ok(!visibleCards(snapshot(cards), DEFAULT_PREFS).some((c) => c.key === 'local|d2'))
+  assert.ok(!visibleCards(snapshot(cards), { ...prefs, hiddenProjects: ['api'] }).length, 'other filters still apply')
+  assert.deepEqual(normalizePrefs({ pinned: ['a', 'a', 'b', 3] }).pinned, ['a', 'b'])
+  assert.equal(normalizePrefs({ pinned: Array.from({ length: 300 }, (_, i) => `k${i}`) }).pinned.length, MAX_PINS)
+})
+
+test('a pinned card shows its pin and a button to let go; others get a button to pin', () => {
+  const html = render(ui({ prefs: { ...DEFAULT_PREFS, pinned: ['local|b'] } }))
+  assert.match(html, /class="card [^"]*is-pinned[^"]*" data-key="local\|b"/)
+  assert.match(html, /<span class="pin-mark" role="img" aria-label="Disematkan">/)
+  assert.ok(html.includes('data-action="pin" data-card="local|b" aria-pressed="true" aria-label="Lepas sematan"'))
+  assert.ok(html.includes('data-action="pin" data-card="local|a" aria-pressed="false" aria-label="Sematkan di atas kolomnya"'))
+  // Done is paged: a pinned card is on the first page, wherever its time would put it.
+  const done = Array.from({ length: 12 }, (_, i) => card(`d${i}`, 'done', { lastActiveAt: NOW - i * 60000 }))
+  const paged = render(ui({ snapshot: snapshot(done), donePageSize: 5, prefs: { ...DEFAULT_PREFS, pinned: ['local|d11'] } }))
+  assert.ok(paged.includes('data-key="local|d11"'))
+  assert.ok(!paged.includes('data-key="local|d4"'), 'the pinned card took a place on page 1')
+})
+
+test('while the pointer is over the board the order holds; a new card comes below, a status change moves at once', () => {
+  const first = [card('r1', 'running', { lastActiveAt: NOW - 1000 }), card('r2', 'running', { lastActiveAt: NOW - 5000 }), card('d1', 'done')]
+  const state = ui({ snapshot: snapshot(first) })
+  const held = orderOf(state)
+  assert.deepEqual(held.slice(0, 3), ['local|r1', 'local|r2', 'local|d1'])
+  // r2 works again, a new session starts, and r1 finishes.
+  const later = [card('r1', 'done', { lastActiveAt: NOW - 1000 }), card('r2', 'running', { lastActiveAt: NOW }), card('r3', 'running', { lastActiveAt: NOW + 1 }), card('d1', 'done')]
+  const keys = (html: string) => [...html.matchAll(/<article class="card[^"]*" data-key="local\|(\w+)"/g)].map((m) => m[1])
+  assert.deepEqual(keys(render({ ...state, snapshot: snapshot(later) })), ['r3', 'r2', 'r1', 'd1'], 'not held: latest first')
+  assert.deepEqual(keys(render({ ...state, snapshot: snapshot(later), held })), ['r2', 'r3', 'r1', 'd1'], 'held: r2 keeps its place, the new r3 comes below, r1 is Done at once')
+  assert.deepEqual(keys(render({ ...state, snapshot: snapshot(later), held, prefs: { ...DEFAULT_PREFS, pinned: ['local|r3'] } })), ['r3', 'r2', 'r1', 'd1'], 'a pin still goes first')
+})
+
+test('tree: a pinned root first in its group, and its group first among its kind', () => {
+  const cards = [
+    card('x', 'running', { project: 'alpha', lastActiveAt: NOW }),
+    card('y', 'running', { project: 'beta', lastActiveAt: NOW - 9000 }),
+    card('z', 'running', { project: 'beta', lastActiveAt: NOW - 1000 })
+  ]
+  const plain = treeGroups(snapshot(cards), DEFAULT_PREFS)
+  assert.deepEqual(plain.map((g) => g.title), ['alpha', 'beta'])
+  assert.deepEqual(plain[1].roots.map((n) => n.card.key), ['local|z', 'local|y'])
+  const pinned = treeGroups(snapshot(cards), { ...DEFAULT_PREFS, pinned: ['local|y'] })
+  assert.deepEqual(pinned.map((g) => g.title), ['beta', 'alpha'])
+  assert.deepEqual(pinned[0].roots.map((n) => n.card.key), ['local|y', 'local|z'])
+})
+
+test('the Memory filter also shows files found by their text, with the line the words stand in', () => {
+  const page = (query: string, found?: Record<string, string>) =>
+    render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, query, found: found ? { kind: 'memory', query: query.trim(), hits: found } : null } }))
+  const waiting = page('demo')
+  assert.ok(waiting.includes('Mencari di isi file…'), 'nothing by name yet; the worker is still looking')
+  const found = page('demo', { 'm:old.md': 'the Demo checkout <b>here</b>' })
+  assert.ok(found.includes('data-id="m:old.md"') && !found.includes('data-id="m:prefs.md"'))
+  assert.ok(found.includes('<span class="hint set-snippet">the <mark>Demo</mark> checkout &lt;b&gt;here&lt;/b&gt;</span>'), 'the line, its words marked, escaped')
+  // A file that matches by its name needs no line.
+  const named = page('prefs', { 'm:prefs.md': 'name: prefs' })
+  assert.ok(named.includes('data-id="m:prefs.md"') && !named.includes('set-snippet'))
+  // An answer for other words is not used.
+  const stale = render(ui({ setup: { card: 'local|a', page: 'memory', loading: false, data: SETUP, query: 'demo x', found: { kind: 'memory', query: 'demo', hits: { 'm:old.md': 'demo' } } } }))
+  assert.ok(!stale.includes('data-id="m:old.md"'))
+  assert.equal(marked('a.b A.B', 'a.b'), '<mark>a.b</mark> <mark>A.B</mark>', 'words are text, not patterns')
 })

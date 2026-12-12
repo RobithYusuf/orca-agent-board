@@ -180,7 +180,8 @@ test("Claude's setup page: Claude sessions on this Mac only", async () => {
     },
     file: async () => ({ text: 'hi', truncated: false, modifiedAt: 5 }),
     saveMemory: async (_cwd, id, _text, modifiedAt) => (modifiedAt === 5 ? { ok: true, modifiedAt: 6, size: 2 } : { ok: false, reason: 'changed' }),
-    deleteMemory: async (_cwd, id) => (id === 'm:MEMORY.md' ? { ok: false, reason: 'index' } : { ok: true, removedFromIndex: 1 })
+    deleteMemory: async (_cwd, id) => (id === 'm:MEMORY.md' ? { ok: false, reason: 'index' } : { ok: true, removedFromIndex: 1 }),
+    search: async (cwd, kind, query) => (kind === 'memory' && query === 'demo' ? [{ id: 'm:x.md', snippet: `demo in ${cwd}` }] : [])
   }
   const { board } = setup(cli, memoryStore(), undefined, undefined, { claude })
   await board.snapshotFor({})
@@ -194,6 +195,8 @@ test("Claude's setup page: Claude sessions on this Mac only", async () => {
   assert.deepEqual(await board.claudeMemoryDelete('local|a', 'm:x.md'), { ok: true, message: 'Deleted x.md and its line in MEMORY.md.' })
   assert.deepEqual(await board.claudeMemoryDelete('local|a', 'm:MEMORY.md'), { ok: false, message: 'MEMORY.md is the index; it can be edited, not deleted.' })
   assert.equal((await board.claudeMemorySave('local|b', 'm:x.md', 'hi', 5)).ok, false, "another agent's session writes nothing")
+  assert.deepEqual(await board.claudeSearch('local|a', 'memory', 'demo'), { ok: true, hits: [{ id: 'm:x.md', snippet: 'demo in /work/w1' }] }, "searched in the session's own folder")
+  assert.equal((await board.claudeSearch('local|b', 'memory', 'demo')).ok, false)
   const { board: bare } = setup(cli)
   await bare.snapshotFor({})
   assert.equal((await bare.claudeSetup('local|a')).ok, false, 'no reader: nothing is read')

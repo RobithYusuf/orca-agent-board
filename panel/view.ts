@@ -40,6 +40,8 @@ export interface Prefs {
   treeStyle: TreeStyle
   /** Groups closed on the Claude setup lists ("page:group"), kept for the next time they open. */
   setupFolded: string[]
+  /** Session cards pinned to the top of their column, in the order they were pinned. */
+  pinned: string[]
 }
 
 export type TreeStyle = 'indent' | 'chart'
@@ -47,6 +49,8 @@ export type TreeStyle = 'indent' | 'chart'
 export type RamMode = 'pressure' | 'used'
 
 const MAX_PREF_ITEMS = 500
+/** Pins kept at most; the oldest goes first. */
+export const MAX_PINS = 100
 const MAX_PREF_TEXT = 300
 const prefStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.length <= MAX_PREF_TEXT).slice(0, MAX_PREF_ITEMS) : []
@@ -71,7 +75,8 @@ export function normalizePrefs(stored: unknown): Prefs {
     collapsed: prefStrings(s.collapsed),
     treeToggled: prefStrings(s.treeToggled),
     treeStyle: s.treeStyle === 'chart' ? 'chart' : 'indent',
-    setupFolded: prefStrings(s.setupFolded)
+    setupFolded: prefStrings(s.setupFolded),
+    pinned: [...new Set(prefStrings(s.pinned))].slice(-MAX_PINS)
   }
 }
 
@@ -95,7 +100,8 @@ export const DEFAULT_PREFS: Prefs = {
   collapsed: [],
   treeToggled: [],
   treeStyle: 'indent',
-  setupFolded: []
+  setupFolded: [],
+  pinned: []
 }
 
 export type Popover = 'devices' | 'filter' | 'view' | null
@@ -137,6 +143,8 @@ export interface SetupUi {
   message?: string | null
   /** Words typed in a list page's filter box. */
   query?: string
+  /** Memory or instruction files whose text holds those words, by id, with the line they stand in (asked from the worker). */
+  found?: { kind: ClaudeFileKind; query: string; hits: Record<string, string> } | null
 }
 
 export interface UiState {
@@ -155,6 +163,8 @@ export interface UiState {
   log: SyncLogEntry[]
   advancedOpen: boolean
   colorPicker: string | null
+  /** While the pointer is over the board: the order cards, workspaces and groups had when it came (see `orderOf`). */
+  held?: readonly string[] | null
   /** The card being opened right now, and the one that just opened (shown for a moment). */
   opening?: string | null
   opened?: string | null
@@ -340,7 +350,8 @@ const botShown = (card: Card, prefs: Prefs) => !(prefs.hideBots && (card.bot || 
 const statusShown = (column: Column | null, prefs: Prefs) => !prefs.statuses.length || (column !== null && prefs.statuses.includes(column))
 
 /** Cleared from Orca's list: hidden unless Filter shows them, or it is the session on screen now. */
-const listedOrHere = (card: Card, prefs: Prefs, snapshot: Snapshot) => prefs.showCleared || card.listed || snapshot.here.includes(card.key)
+/** Cleared in Orca's sidebar, a session still shows while it is on screen, pinned, or Filter asks for cleared ones. */
+const listedOrHere = (card: Card, prefs: Prefs, snapshot: Snapshot) => prefs.showCleared || card.listed || snapshot.here.includes(card.key) || prefs.pinned.includes(card.key)
 
 export function visibleCards(snapshot: Snapshot, prefs: Prefs, query = '', byStatus = true): Card[] {
   const hosts = query ? hostMap(snapshot) : undefined
@@ -357,8 +368,53 @@ export function visibleCards(snapshot: Snapshot, prefs: Prefs, query = '', bySta
 
 const rank = (column: Column | null) => (column === null ? COLUMNS.length : COLUMNS.indexOf(column))
 
-export function sortCards(cards: Card[]): Card[] {
-  return [...cards].sort((a, b) => rank(a.column) - rank(b.column) || b.lastActiveAt - a.lastActiveAt)
+/**
+ * Where things sit within their column: pinned cards first, in the order they were pinned. While the
+ * pointer is over the board the rest keep the order they had (`held`), and new ones come below
+ * them, so nothing moves under the pointer; otherwise the latest activity comes first.
+ */
+export interface Placing {
+  pins: ReadonlyMap<string, number>
+  held: ReadonlyMap<string, number> | null
+}
+const indexOf = (keys: readonly string[]) => new Map(keys.map((key, i) => [key, i] as const))
+const NOWHERE: Placing = { pins: new Map(), held: null }
+
+export function placing(prefs: Pick<Prefs, 'pinned'>, held?: readonly string[] | null): Placing {
+  return { pins: indexOf(prefs.pinned), held: held ? indexOf(held) : null }
+}
+
+/** Lower first: a place in a list (pins, or the held order), with items not in it after those that are. */
+const byIndex = (at: ReadonlyMap<string, number>, a: string, b: string): number => {
+  const x = at.get(a)
+  const y = at.get(b)
+  return x === undefined ? (y === undefined ? 0 : 1) : y === undefined ? -1 : x - y
+}
+
+const byPlace =
+  (p: Placing) =>
+  (a: { key: string; lastActiveAt: number }, b: { key: string; lastActiveAt: number }): number =>
+    byIndex(p.pins, a.key, b.key) || (p.held ? byIndex(p.held, a.key, b.key) : 0) || b.lastActiveAt - a.lastActiveAt
+
+export function sortCards(cards: Card[], p: Placing = NOWHERE): Card[] {
+  const place = byPlace(p)
+  return [...cards].sort((a, b) => rank(a.column) - rank(b.column) || place(a, b))
+}
+
+/**
+ * The order the board shows now (session cards, workspaces, tree groups), taken when the pointer
+ * comes over the board and kept while it stays (`UiState.held`). A card that changes column still
+ * moves at once: its status is never held back.
+ */
+export function orderOf(state: UiState): string[] {
+  const snapshot = state.snapshot
+  if (!snapshot) return []
+  const held = state.held ?? null
+  return [
+    ...sortCards(snapshot.cards, placing(state.prefs, held)).map((c) => c.key),
+    ...workspaceItems(snapshot, state.prefs, '', held).map((item) => item.row.key),
+    ...treeGroups(snapshot, state.prefs, '', held).map((group) => group.key)
+  ]
 }
 
 export interface WorkspaceItem {
@@ -367,8 +423,11 @@ export interface WorkspaceItem {
 }
 
 /** One item per workspace, with every agent the worker counted for its column. */
-export function workspaceItems(snapshot: Snapshot, prefs: Prefs, query = ''): WorkspaceItem[] {
+export function workspaceItems(snapshot: Snapshot, prefs: Prefs, query = '', held: readonly string[] | null = null): WorkspaceItem[] {
   const hosts = hostMap(snapshot)
+  const p = placing(prefs, held)
+  // Workspaces are never pinned; only the held order applies to them.
+  const rows = byPlace({ pins: NOWHERE.pins, held: p.held })
   const byWorkspace = new Map<string, Card[]>()
   for (const card of snapshot.cards) {
     const list = byWorkspace.get(card.workspaceKey) ?? []
@@ -377,9 +436,9 @@ export function workspaceItems(snapshot: Snapshot, prefs: Prefs, query = ''): Wo
   }
   return snapshot.workspaces
     .filter((row) => !prefs.hostsOff.includes(row.hostKey) && projectShown(row.project, prefs) && statusShown(row.column, prefs))
-    .map((row) => ({ row, agents: sortCards((byWorkspace.get(row.key) ?? []).filter((a) => botShown(a, prefs))) }))
+    .map((row) => ({ row, agents: sortCards((byWorkspace.get(row.key) ?? []).filter((a) => botShown(a, prefs)), p) }))
     .filter((item) => item.agents.some((a) => listedOrHere(a, prefs, snapshot) && matchesQuery(a, query, hosts)))
-    .sort((a, b) => rank(a.row.column) - rank(b.row.column) || b.row.lastActiveAt - a.row.lastActiveAt)
+    .sort((a, b) => rank(a.row.column) - rank(b.row.column) || rows(a.row, b.row))
 }
 
 export function filtersActive(prefs: Prefs): boolean {
@@ -802,8 +861,8 @@ export function cardMeta(card: Card): string {
 }
 
 /** Place row (with the time on its right) above a full-width title; without a place, the title keeps the time. */
-function cardHead(place: string, title: string, corner: string): string {
-  const titleHtml = `<span class="card-title" data-gx-tip="${esc(title)}">${esc(title)}</span>`
+function cardHead(place: string, title: string, corner: string, mark = ''): string {
+  const titleHtml = `<span class="card-title" data-gx-tip="${esc(title)}">${mark}${esc(title)}</span>`
   return place
     ? `<span class="card-place"><span class="where">${place}</span>${corner}</span>${titleHtml}`
     : `<span class="card-top">${titleHtml}${corner}</span>`
@@ -863,16 +922,20 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
         }${esc(when)}</time>`
   // The session you are on in Orca stays green, so you always know where you are.
   const isHere = isHereKey(state, card.key)
+  // A pinned card says so before its title; its button (beside the chevron while hovered) lets go.
+  const pinned = state.prefs.pinned.includes(card.key)
+  const mark = pinned ? `<span class="pin-mark" role="img" aria-label="${esc(T.pinned)}">${icon('pin')}</span>` : ''
+  const pinLabel = pinned ? T.unpinCard : T.pinCard
   // Finished cards on the kanban shrink to two lines; their last message waits in the details.
   const compact = card.column === 'done' && !showStatus
   const place = cardPlace(card, showProject)
   const body = compact
-    ? `<span class="card-top"><span class="card-title" data-gx-tip="${esc(card.title)}">${esc(card.title)}</span>${corner}</span>
+    ? `<span class="card-top"><span class="card-title" data-gx-tip="${esc(card.title)}">${mark}${esc(card.title)}</span>${corner}</span>
     <span class="card-meta"><span class="meta-text">${place ? `<span class="where">${place}</span>` : ''}</span>${flags ? `<span class="flags">${flags}</span>` : ''}<span class="agent" data-gx-tip="${esc(agentName(card.agent))}">${agentIcon(card.agent)}</span>${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
-    : `${cardHead(place, card.title, corner)}
+    : `${cardHead(place, card.title, corner, mark)}
     ${cardLine(card)}
     <span class="card-meta">${showStatus ? statusPill(card.column) : ''}<span class="meta-text">${cardMeta(card)}</span>${flags}${gitChip(card, state)}${ramChip(card, state)}${deviceChip(host)}</span>`
-  const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', card.sleeping ? 'is-asleep' : '', !card.canOpen && !card.chat && !card.bot ? 'is-ended' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', state.git?.card === card.key ? 'has-git' : '']
+  const classes = ['card', `is-${card.column}`, host?.state === 'offline' ? 'is-offline' : '', compact ? 'is-compact' : '', card.sleeping ? 'is-asleep' : '', !card.canOpen && !card.chat && !card.bot ? 'is-ended' : '', opening ? 'is-opening' : '', opened || isHere ? 'is-here' : '', pinned ? 'is-pinned' : '', state.git?.card === card.key ? 'has-git' : '']
   const ref = chatRef(card, host)
   const copied = state.copied === ref
   return `<article class="${classes.filter(Boolean).join(' ')}" data-key="${esc(card.key)}">
@@ -883,6 +946,7 @@ export function sessionCard(card: Card, hosts: Map<string, HostInfo>, state: UiS
   ${sleepChip(card)}${endedChip(card)}
   ${setupButton(card)}
   <button type="button" class="copy-ref${copied ? ' is-copied' : ''}" data-action="copy-text" data-text="${esc(ref)}" data-label="${esc(card.title)}" aria-label="${esc(T.copyForChat)}" data-gx-tip="${esc(copied ? T.copied : T.copyForChat)}">${icon(copied ? 'check' : 'copy')}</button>
+  <button type="button" class="pin-btn" data-action="pin" data-card="${esc(card.key)}" aria-pressed="${pinned}" aria-label="${esc(pinLabel)}" data-gx-tip="${esc(pinLabel)}">${icon('pin')}</button>
   ${state.tip === card.key ? ramTip(card, host) : ''}
   ${gitPanel(card, state)}
   ${open ? cardDetails(card, host, state.now) : ''}
@@ -952,14 +1016,14 @@ interface Entry {
 function entries(snapshot: Snapshot, state: UiState, showStatus: boolean): Entry[] {
   const hosts = hostMap(snapshot)
   if (state.prefs.unit === 'workspace') {
-    return workspaceItems(snapshot, state.prefs, state.query ?? '').map((item) => ({
+    return workspaceItems(snapshot, state.prefs, state.query ?? '', state.held).map((item) => ({
       key: item.row.key,
       column: item.row.column,
       project: item.row.project,
       html: workspaceCard(item, hosts, state, showStatus)
     }))
   }
-  return sortCards(visibleCards(snapshot, state.prefs, state.query ?? '')).map((card) => ({
+  return sortCards(visibleCards(snapshot, state.prefs, state.query ?? ''), placing(state.prefs, state.held)).map((card) => ({
     key: card.key,
     column: card.column,
     project: card.project,
@@ -1048,14 +1112,15 @@ export interface TreeGroup {
 }
 
 const byTitle = (a: TreeNode, b: TreeNode) => a.card.title.localeCompare(b.card.title, undefined, { numeric: true })
-const byUrgency = (a: TreeNode, b: TreeNode) => rank(a.card.column) - rank(b.card.column) || b.card.lastActiveAt - a.card.lastActiveAt
 
 /**
  * The visible cards as trees: a card whose parent is visible hangs under it, every other card is a
  * root. Roots are grouped by their run (coordinator and workers together), else by project.
  */
-export function treeGroups(snapshot: Snapshot, prefs: Prefs, query = ''): TreeGroup[] {
+export function treeGroups(snapshot: Snapshot, prefs: Prefs, query = '', held: readonly string[] | null = null): TreeGroup[] {
   const cards = visibleCards(snapshot, prefs, query, false)
+  const p = placing(prefs, held)
+  const place = byPlace(p)
   const all = new Map(cards.map((card) => [card.key, { card, children: [] } as TreeNode]))
   const tops: TreeNode[] = []
   for (const node of all.values()) {
@@ -1105,11 +1170,14 @@ export function treeGroups(snapshot: Snapshot, prefs: Prefs, query = ''): TreeGr
   }
   const list = [...groups.values()]
   for (const group of list) {
-    group.roots.sort(byUrgency)
+    group.roots.sort((a, b) => rank(a.card.column) - rank(b.card.column) || place(a.card, b.card))
     // Finished groups start closed; a click flips the default either way.
     group.open = (group.best !== 'done') !== prefs.treeToggled.includes(group.key)
   }
-  return list.sort((a, b) => rank(a.best) - rank(b.best) || b.lastActiveAt - a.lastActiveAt)
+  // A group holding a pinned card comes first among its kind, by its earliest pin.
+  const pin = (group: TreeGroup) => Math.min(...group.cards.map((c) => p.pins.get(c.key) ?? Infinity))
+  const groupPlace = byPlace({ pins: NOWHERE.pins, held: p.held })
+  return list.sort((a, b) => rank(a.best) - rank(b.best) || pin(a) - pin(b) || groupPlace(a, b))
 }
 
 function treeNode(node: TreeNode, hosts: Map<string, HostInfo>, state: UiState, showProject: boolean, chartRoot = false): string {
@@ -1124,7 +1192,7 @@ function treeNode(node: TreeNode, hosts: Map<string, HostInfo>, state: UiState, 
 }
 
 function treeView(snapshot: Snapshot, state: UiState): string {
-  const groups = treeGroups(snapshot, state.prefs, state.query ?? '')
+  const groups = treeGroups(snapshot, state.prefs, state.query ?? '', state.held)
   if (groups.length === 0) return ''
   const hosts = hostMap(snapshot)
   const chart = state.prefs.treeStyle === 'chart'
@@ -1477,13 +1545,63 @@ function shortDate(at: number, now: number): string {
   return d.toLocaleDateString(T.locale, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-function fileRows(kind: ClaudeFileKind, files: ClaudeSetup['memory'], describe: (f: ClaudeSetup['memory'][number]) => string, now: number): string {
+function fileRows(kind: ClaudeFileKind, files: ClaudeSetup['memory'], describe: (f: ClaudeSetup['memory'][number]) => string, now: number, inside: Inside = NOT_INSIDE): string {
   return files
     .map((f) => {
       const tip = [fullDate(f.modifiedAt), fileSize(f.size)].filter(Boolean).join(' · ')
-      return `<button type="button" class="set-row nav-row file-row" data-action="setup-file" data-kind="${kind}" data-id="${esc(f.id)}" data-title="${esc(f.title)}" data-where="${esc(f.where)}" data-size="${f.size}" data-modified="${f.modifiedAt}"><span class="toggle-text"><span class="row-label">${esc(f.title)}</span>${describe(f) ? `<span class="hint clamp">${esc(describe(f))}</span>` : ''}</span><time class="row-value" data-gx-tip="${esc(tip)}">${esc(shortDate(f.modifiedAt, now))}</time>${icon('chevronRight')}</button>`
+      // Found by its text only: the line the words stand in, under its description.
+      const line = inside.lineOf(f)
+      return `<button type="button" class="set-row nav-row file-row" data-action="setup-file" data-kind="${kind}" data-id="${esc(f.id)}" data-title="${esc(f.title)}" data-where="${esc(f.where)}" data-size="${f.size}" data-modified="${f.modifiedAt}"><span class="toggle-text"><span class="row-label">${esc(f.title)}</span>${describe(f) ? `<span class="hint clamp">${esc(describe(f))}</span>` : ''}${line ? `<span class="hint set-snippet">${line}</span>` : ''}</span><time class="row-value" data-gx-tip="${esc(tip)}">${esc(shortDate(f.modifiedAt, now))}</time>${icon('chevronRight')}</button>`
     })
     .join('')
+}
+
+/**
+ * The filter of Memory and CLAUDE.md also looks inside the files: the worker says which hold the
+ * words (`SetupUi.found`). A file found by its name or description needs no line; one found by its
+ * text shows the line, the words marked.
+ */
+interface Inside {
+  /** Found inside its text (for the words typed now). */
+  has(file: { id: string }): boolean
+  /** The marked line to show under a file found by its text only, or ''. */
+  lineOf(file: { id: string }): string
+  /** The worker has not answered for these words yet. */
+  searching: boolean
+}
+const NOT_INSIDE: Inside = { has: () => false, lineOf: () => '', searching: false }
+
+function insideOf(ui: SetupUi, query: string): Inside {
+  const kind = ui.page === 'memory' || ui.page === 'instructions' ? ui.page : null
+  const words = query.trim()
+  if (!kind || !words) return NOT_INSIDE
+  const found = ui.found?.kind === kind && ui.found.query === words ? ui.found.hits : null
+  if (!found) return { ...NOT_INSIDE, searching: true }
+  const named = new Set((kind === 'memory' ? ui.data?.memory ?? [] : ui.data?.instructions ?? []).filter((f) => setupMatch(query, ...fileFields(kind, f))).map((f) => f.id))
+  return {
+    has: (file) => file.id in found,
+    lineOf: (file) => (file.id in found && !named.has(file.id) && found[file.id] ? marked(found[file.id], words) : ''),
+    searching: false
+  }
+}
+
+/** What the filter matches a listed file by, besides its text. */
+function fileFields(kind: ClaudeFileKind, f: ClaudeSetup['memory'][number]): string[] {
+  return kind === 'memory' ? [f.title, f.description, f.kind ? T.setupMemoryKind(f.kind) : ''] : [f.title, f.where]
+}
+
+/** Text with every typed word marked, any case. */
+export function marked(text: string, query: string): string {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return esc(text)
+  const pattern = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi')
+  let out = ''
+  let at = 0
+  for (const m of text.matchAll(pattern)) {
+    out += `${esc(text.slice(at, m.index))}<mark>${esc(m[0])}</mark>`
+    at = (m.index ?? 0) + m[0].length
+  }
+  return out + esc(text.slice(at))
 }
 
 /** Whether any field holds the typed words (each word, any case); an empty filter keeps all. */
@@ -1511,16 +1629,16 @@ function foldSection(key: string, title: string, count: number, rows: string, fo
 }
 
 /** Memory files under their kinds, as Claude files them; the index on its own first. */
-function memoryPage(setup: ClaudeSetup, now: number, folded: readonly string[], query: string): string {
-  const shown = setup.memory.filter((f) => setupMatch(query, f.title, f.description, f.kind ? T.setupMemoryKind(f.kind) : ''))
+function memoryPage(setup: ClaudeSetup, now: number, folded: readonly string[], query: string, inside: Inside): string {
+  const shown = setup.memory.filter((f) => setupMatch(query, ...fileFields('memory', f)) || inside.has(f))
   const index = shown.filter((f) => f.title === 'MEMORY.md')
   const rest = shown.filter((f) => f.title !== 'MEMORY.md')
   const order = ['user', 'feedback', 'project', 'reference']
   const kinds = [...order, ...[...new Set(rest.map((f) => f.kind))].filter((k) => !order.includes(k))]
   const section = (key: string, title: string, files: ClaudeSetup['memory'], describe: (f: ClaudeSetup['memory'][number]) => string) =>
-    files.length ? foldSection(`memory:${key}`, title, files.length, fileRows('memory', files, describe, now), folded) : ''
+    files.length ? foldSection(`memory:${key}`, title, files.length, fileRows('memory', files, describe, now, inside), folded) : ''
   return `<p class="hint">${esc(T.setupMemoryHint)}${setup.project !== setup.workspace ? ` ${esc(T.setupMemoryShared)}` : ''}</p>
-  ${shown.length ? '' : `<div class="set-group"><div class="set-row"><span class="hint">${esc(T.setupNoMatch)}</span></div></div>`}
+  ${shown.length ? '' : `<div class="set-group"><div class="set-row"><span class="hint">${esc(inside.searching ? T.setupSearching : T.setupNoMatch)}</span></div></div>`}
   ${section('index', T.setupMemoryIndexTitle, index, () => T.setupMemoryIndex)}
   ${kinds.map((k) => section(k || 'other', k ? T.setupMemoryKind(k) : T.setupMemoryOther, rest.filter((f) => f.kind === k), (f) => f.description)).join('')}`
 }
@@ -1536,22 +1654,22 @@ function grouped<T>(page: string, items: T[], group: (item: T) => string, row: (
   return [...groups].map(([name, list]) => foldSection(`${page}:${name}`, name, list.length, list.map(row).join(''), folded)).join('')
 }
 
-function setupList(page: SetupPage, setup: ClaudeSetup, now: number, folded: readonly string[] = [], query = ''): string {
+function setupList(page: SetupPage, setup: ClaudeSetup, now: number, folded: readonly string[] = [], query = '', inside: Inside = NOT_INSIDE): string {
   const empty = (text: string) => `<div class="set-group"><div class="set-row"><span class="hint">${esc(text)}</span></div></div>`
   // While filtering, every group with a match shows open.
   if (query.trim()) folded = []
   const none = (all: number) => empty(all ? T.setupNoMatch : T.setupNone)
-  const instructions = setup.instructions.filter((f) => setupMatch(query, f.title, f.where))
+  const instructions = setup.instructions.filter((f) => setupMatch(query, ...fileFields('instructions', f)) || inside.has(f))
   const mcp = setup.mcp.filter((m) => setupMatch(query, m.name, m.transport, m.plugin, m.scope === 'plugin' ? '' : T.setupMcpScope[m.scope]))
   const skills = setup.skills.filter((s) => setupMatch(query, s.name, s.description, s.plugin))
   const plugins = setup.plugins.filter((p) => setupMatch(query, p.name, p.marketplace))
   const hooks = setup.hooks.filter((h) => setupMatch(query, h.event, h.plugin))
   switch (page) {
     case 'memory':
-      return setup.memory.length ? memoryPage(setup, now, folded, query) : `<p class="hint">${esc(T.setupMemoryHint)}</p>${empty(T.setupNoMemory)}`
+      return setup.memory.length ? memoryPage(setup, now, folded, query, inside) : `<p class="hint">${esc(T.setupMemoryHint)}</p>${empty(T.setupNoMemory)}`
     case 'instructions':
       return `<p class="hint">${esc(T.setupInstructionsHint)}</p>
-      ${instructions.length ? `<div class="set-group">${fileRows('instructions', instructions, (f) => `${f.where} · ${T.setupInstructionWhere[f.description as keyof Texts['setupInstructionWhere']] ?? f.description}`, now)}</div>` : setup.instructions.length ? none(1) : empty(T.setupNoInstructions)}`
+      ${instructions.length ? `<div class="set-group">${fileRows('instructions', instructions, (f) => `${f.where} · ${T.setupInstructionWhere[f.description as keyof Texts['setupInstructionWhere']] ?? f.description}`, now, inside)}</div>` : setup.instructions.length ? (inside.searching ? empty(T.setupSearching) : none(1)) : empty(T.setupNoInstructions)}`
     case 'mcp':
       return `<p class="hint">${esc(T.setupMcpHint)}</p>
       ${
@@ -1691,7 +1809,7 @@ export function renderSetup(state: UiState, ui: SetupUi): string {
       : ''
   const query = ui.query ?? ''
   const search = ui.page === 'main' ? '' : setupSearch(query)
-  return `${header}<main class="settings setup">${message}${who}${search}${setupList(ui.page, ui.data, state.now, state.prefs.setupFolded, query)}</main>`
+  return `${header}<main class="settings setup">${message}${who}${search}${setupList(ui.page, ui.data, state.now, state.prefs.setupFolded, query, insideOf(ui, query))}</main>`
 }
 
 export function render(state: UiState): string {

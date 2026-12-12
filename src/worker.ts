@@ -8,7 +8,7 @@ import { createGitFiles, createGitIndexRunner, createGitRunner } from './git'
 import { createMacMemoryReader } from './mac-memory'
 import { localLabelFromCpu } from './model'
 import { createStar } from './star'
-import { deleteClaudeMemory, readClaudeFile, readClaudeSetup, saveClaudeMemory } from './claude-setup'
+import { deleteClaudeMemory, MAX_SEARCH_WORDS, readClaudeFile, readClaudeSetup, saveClaudeMemory, searchClaudeFiles } from './claude-setup'
 import { createCpuSampler } from './cpu'
 import { BEACON_INTERVAL_MS, createBeaconWriter } from './beacon'
 import type { BoardConfig } from './protocol'
@@ -53,7 +53,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         setup: (cwd) => readClaudeSetup(cwd),
         file: (cwd, kind, id) => readClaudeFile(cwd, kind, id),
         saveMemory: (cwd, id, body, modifiedAt) => saveClaudeMemory(cwd, id, body, modifiedAt),
-        deleteMemory: (cwd, id) => deleteClaudeMemory(cwd, id)
+        deleteMemory: (cwd, id) => deleteClaudeMemory(cwd, id),
+        search: (cwd, kind, query) => searchClaudeFiles(cwd, kind, query)
       }
     })
   })
@@ -86,6 +87,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('board.claudeSetup', bounded(({ cardKey }) => board.claudeSetup(text(cardKey))))
   orca.panels.handle('board.claudeFile', bounded(({ cardKey, kind, id }) =>
       kind === 'memory' || kind === 'instructions' ? board.claudeFile(text(cardKey), kind, text(id)) : { ok: false as const, message: 'unknown file kind' }
+    )
+  )
+  orca.panels.handle('board.claudeSearch', bounded(({ cardKey, kind, query }) =>
+      (kind === 'memory' || kind === 'instructions') && typeof query === 'string' && query.length <= 40 * MAX_SEARCH_WORDS
+        ? board.claudeSearch(text(cardKey), kind, query)
+        : { ok: false as const, message: 'bad request' }
     )
   )
   orca.panels.handle('board.claudeMemorySave', bounded(({ cardKey, id, text: body, modifiedAt }) =>

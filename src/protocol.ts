@@ -397,6 +397,12 @@ export interface ClaudeSetup {
 
 export type ClaudeFileKind = 'memory' | 'instructions'
 
+/** A memory or instruction file whose text holds the words searched for, with the line they stand in. */
+export interface ClaudeHit {
+  id: string
+  snippet: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** The current board; `watch` marks the panel as open so paired servers are read faster. */
@@ -419,6 +425,8 @@ declare module 'orca' {
     'board.star': { output: { ok: boolean } }
     'board.claudeSetup': { input: { cardKey: string }; output: { ok: true; setup: ClaudeSetup } | { ok: false; message: string } }
     'board.claudeFile': { input: { cardKey: string; kind: ClaudeFileKind; id: string }; output: { ok: true; text: string; truncated: boolean; modifiedAt: number } | { ok: false; message: string } }
+    /** The listed memory or instruction files whose text holds every word typed in the page's filter. */
+    'board.claudeSearch': { input: { cardKey: string; kind: ClaudeFileKind; query: string }; output: { ok: true; hits: ClaudeHit[] } | { ok: false; message: string } }
     /** Saves a memory file edited in the panel; `modifiedAt` is the date it had when read, so a newer one is not overwritten. */
     'board.claudeMemorySave': { input: { cardKey: string; id: string; text: string; modifiedAt: number }; output: { ok: true; modifiedAt: number; size: number; message: string } | { ok: false; message: string } }
     /** Deletes a memory file (never MEMORY.md) and its line in MEMORY.md. */

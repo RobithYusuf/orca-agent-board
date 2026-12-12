@@ -7,7 +7,7 @@ import { lstat, readFile, readdir, realpath, rename, stat, unlink, writeFile } f
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import type { ClaudeFileKind, ClaudeSetup, McpScope, McpState, SettingSource, SetupFile, SetupHook, SetupMcp, SetupPlugin, SetupSkill, SetupValue } from './protocol'
+import type { ClaudeFileKind, ClaudeHit, ClaudeSetup, McpScope, McpState, SettingSource, SetupFile, SetupHook, SetupMcp, SetupPlugin, SetupSkill, SetupValue } from './protocol'
 export type { ClaudeFileKind, ClaudeSetup } from './protocol'
 
 export interface ClaudePlaces {
@@ -387,6 +387,43 @@ export async function readClaudeFile(workspace: string, kind: ClaudeFileKind, id
   const bytes = await readFile(path).catch(() => null)
   if (!bytes) return null
   return { text: new TextDecoder().decode(bytes.subarray(0, MAX_SHOWN_BYTES)), truncated: bytes.length > MAX_SHOWN_BYTES, modifiedAt: Math.round(info.mtimeMs) }
+}
+
+/** Words searched for at most, and files found at most. */
+export const MAX_SEARCH_WORDS = 8
+const MAX_HITS = 200
+const SNIPPET = 140
+
+/** The line holding `word`, cut to a short piece around it. */
+function snippetOf(text: string, word: string): string {
+  const line = text.split('\n').find((l) => l.toLowerCase().includes(word))?.trim() ?? ''
+  if (line.length <= SNIPPET) return line
+  const at = Math.max(0, line.toLowerCase().indexOf(word))
+  const start = Math.max(0, Math.min(at - 50, line.length - SNIPPET))
+  return `${start > 0 ? '…' : ''}${line.slice(start, start + SNIPPET).trim()}${start + SNIPPET < line.length ? '…' : ''}`
+}
+
+/**
+ * The memory or instruction files the setup lists whose text holds every typed word (any case),
+ * each with the line where the first word stands. Only those files are read; nothing is written.
+ */
+export async function searchClaudeFiles(workspace: string, kind: ClaudeFileKind, query: string, places: ClaudePlaces = claudePlaces()): Promise<ClaudeHit[]> {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_SEARCH_WORDS)
+  if (!words.length) return []
+  const files =
+    kind === 'memory'
+      ? (await memoryFiles(places, await projectRoot(workspace))).map((m) => ({ id: m.file.id, path: m.path }))
+      : (await instructionFiles(places, workspace)).map((f, i) => ({ id: `i:${i}:${f.path}`, path: f.path }))
+  const hits: ClaudeHit[] = []
+  for (const file of files) {
+    const text = await readText(file.path, 1024 * 1024)
+    if (!text) continue
+    const lower = text.toLowerCase()
+    if (!words.every((w) => lower.includes(w))) continue
+    hits.push({ id: file.id, snippet: snippetOf(text, words[0]) })
+    if (hits.length >= MAX_HITS) break
+  }
+  return hits
 }
 
 export type MemoryChange = { ok: true; modifiedAt: number; size: number } | { ok: false; reason: 'missing' | 'changed' | 'index' | 'too-large' | 'failed' }

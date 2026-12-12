@@ -3,7 +3,7 @@
 import type { HostPoint, HostSystem } from './protocol'
 import { latestReading, readerKeys, type RemoteReading } from './beacon'
 import type { MemoryChange } from './claude-setup'
-import type { BoardConfig, Card, ClaudeFileKind, ClaudeSetup, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
+import type { BoardConfig, Card, ClaudeFileKind, ClaudeHit, ClaudeSetup, GitAnswer, GitBranches, GitCommitDetail, GitDetail, GitDiff, GitDiffSource, GitSummary, HostInfo, HostMemory, RunInfo, Snapshot, SyncChange, SyncLogEntry, WorkspaceRow } from './protocol'
 import { isChanged, readBranches, readCommit, readDetail, readDiff, readSummary, stagePaths, unstagePaths, type GitFiles, type GitRunner } from './git'
 import { DEFAULT_SYNC } from './protocol'
 import { DEVICE_COLORS, prettyHostName, hasAddresslessAgents, parseAsleep, parseLivePanes, probeTargets, readHost, waitOf, type HostRead, type WaitInfo } from './model'
@@ -44,6 +44,8 @@ export interface ClaudeReader {
   saveMemory(workspace: string, id: string, text: string, modifiedAt: number): Promise<MemoryChange>
   /** Deletes a memory file and its line in MEMORY.md. */
   deleteMemory(workspace: string, id: string): Promise<{ ok: true; removedFromIndex: number } | { ok: false; reason: string }>
+  /** The listed files whose text holds every word of `query`. */
+  search(workspace: string, kind: ClaudeFileKind, query: string): Promise<ClaudeHit[]>
 }
 
 export interface BoardDeps {
@@ -1035,6 +1037,14 @@ export function createBoard(deps: BoardDeps) {
     return { ok: false, message: answer.reason === 'index' ? t.memoryIndexKept : answer.reason === 'missing' ? t.claudeFileMissing : t.memoryDeleteFailed }
   }
 
+  async function claudeSearch(cardKey: string, kind: ClaudeFileKind, query: string): Promise<{ ok: true; hits: ClaudeHit[] } | { ok: false; message: string }> {
+    await loadConfig()
+    const place = claudePlace(cardKey)
+    if ('message' in place) return { ok: false, message: place.message }
+    const hits = await place.reader.search(place.cwd, kind, query).catch(() => null)
+    return hits ? { ok: true, hits } : { ok: false, message: texts(config?.language).claudeMissing }
+  }
+
   async function claudeFile(cardKey: string, kind: ClaudeFileKind, id: string): Promise<{ ok: true; text: string; truncated: boolean; modifiedAt: number } | { ok: false; message: string }> {
     await loadConfig()
     const place = claudePlace(cardKey)
@@ -1187,6 +1197,7 @@ export function createBoard(deps: BoardDeps) {
     icon,
     claudeSetup,
     claudeFile,
+    claudeSearch,
     claudeMemorySave,
     claudeMemoryDelete,
     setConfig,

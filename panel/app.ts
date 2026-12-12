@@ -3,7 +3,7 @@ import type { BoardConfig, Column, GitDiffSource, GitSummary, Snapshot } from '.
 import { newGitUi, type GitUi } from './git-view'
 import { installTips } from './gx-tips'
 import { texts } from '../src/i18n'
-import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, render, words, type Prefs, type SetupPage, type UiState, REPO_URL, normalizePrefs, devicesOpen } from './view'
+import { DEFAULT_PREFS, DONE_PAGE, LIVE_CYCLE_MS, MAX_PINS, orderOf, render, words, type Prefs, type SetupPage, type UiState, REPO_URL, normalizePrefs, devicesOpen } from './view'
 
 const PREFS_KEY = 'ui'
 const HEARTBEAT_MS = 5000
@@ -32,6 +32,8 @@ const state: UiState & { expanded: Set<string> } = {
 
 let lastSnapshotJson = ''
 let pendingRender = false
+/** A pointer is pressed on the board: redraws wait until it is let go (see `letGo`). */
+let pressed = false
 let gitListTop = 0
 let gitDiffScroll = { key: '', top: 0, left: 0 }
 /** Each chart's sideways scroll from its centre, by its coordinator's card key, kept across redraws. */
@@ -94,7 +96,7 @@ function editingMemory(): boolean {
 }
 
 function paint(force = false): void {
-  if (isEditing() || (editingMemory() && !force)) {
+  if (isEditing() || (editingMemory() && !force) || pressed) {
     pendingRender = true
     return
   }
@@ -259,9 +261,38 @@ async function syncIcons(icons: Record<string, number>): Promise<void> {
   }
 }
 
+/** Since when each pinned session is missing from a device that reads fine. */
+const pinMissing = new Map<string, number>()
+/** A pinned session gone this long from a device that reads fine (closed in Orca) lets go of its pin. */
+const PIN_GONE_MS = 120000
+
+/** Pins of sessions that ended. A device offline or still loading says nothing about its sessions: their pins stay. */
+function dropEndedPins(snapshot: Snapshot): void {
+  const pins = state.prefs.pinned
+  if (pins.length === 0) return
+  const present = new Set(snapshot.cards.map((c) => c.key))
+  const reading = new Set(snapshot.hosts.filter((h) => h.state === 'online').map((h) => h.key))
+  const now = Date.now()
+  const keep = pins.filter((key) => {
+    if (present.has(key) || !reading.has(key.slice(0, key.indexOf('|')))) {
+      pinMissing.delete(key)
+      return true
+    }
+    const since = pinMissing.get(key) ?? now
+    pinMissing.set(key, since)
+    if (now - since < PIN_GONE_MS) return true
+    pinMissing.delete(key)
+    return false
+  })
+  if (keep.length === pins.length) return
+  state.prefs = { ...state.prefs, pinned: keep }
+  savePrefs()
+}
+
 function applySnapshot(snapshot: Snapshot): void {
   void syncIcons(snapshot.icons ?? {})
   syncGit(snapshot)
+  dropEndedPins(snapshot)
   const { generatedAt: _t, ...rest } = snapshot
   const json = JSON.stringify(rest)
   state.snapshot = snapshot
@@ -355,8 +386,29 @@ async function reloadSetup(): Promise<void> {
   if (!cardKey) return
   const answer = await orca.plugin.request('board.claudeSetup', { cardKey }, { timeoutMs: 20000 }).catch(() => null)
   if (!answer?.ok || state.setup?.card !== cardKey) return
-  state.setup = { ...state.setup, data: answer.setup }
+  // The files changed: what their text holds is asked again.
+  state.setup = { ...state.setup, data: answer.setup, found: null }
   paint()
+  searchInside()
+}
+
+let searchTimer = 0
+/** The filter of Memory and CLAUDE.md asks the worker which files hold the words, once typing pauses. */
+function searchInside(): void {
+  clearTimeout(searchTimer)
+  const setup = state.setup
+  const kind = setup?.page === 'memory' || setup?.page === 'instructions' ? setup.page : null
+  const query = (setup?.query ?? '').trim()
+  if (!setup || !kind || !query || (setup.found?.kind === kind && setup.found.query === query)) return
+  const card = setup.card
+  searchTimer = window.setTimeout(async () => {
+    const answer = await orca.plugin.request('board.claudeSearch', { cardKey: card, kind, query }, { timeoutMs: 20000 }).catch(() => null)
+    const now = state.setup
+    // Only for the words still typed, on the same page.
+    if (!now || now.card !== card || now.page !== kind || (now.query ?? '').trim() !== query) return
+    state.setup = { ...now, found: { kind, query, hits: answer?.ok ? Object.fromEntries(answer.hits.map((h) => [h.id, h.snippet])) : {} } }
+    paint()
+  }, 250)
 }
 
 async function onAction(el: HTMLElement): Promise<void> {
@@ -391,6 +443,13 @@ async function onAction(el: HTMLElement): Promise<void> {
       } else state.popover = state.popover === 'devices' ? null : 'devices'
       if (devicesOpen(state)) void fetchSnapshot()
       break
+    case 'pin': {
+      const key = el.dataset.card ?? ''
+      const pins = state.prefs.pinned
+      state.prefs = { ...state.prefs, pinned: pins.includes(key) ? pins.filter((k) => k !== key) : [...pins, key].slice(-MAX_PINS) }
+      savePrefs()
+      break
+    }
     case 'pin-devices':
       state.prefs = { ...state.prefs, pinDevices: !state.prefs.pinDevices }
       // Unpinned, it stays open as before, until closed.
@@ -962,8 +1021,66 @@ async function onChange(el: HTMLInputElement | HTMLSelectElement): Promise<void>
   paint()
 }
 
+/**
+ * Cards keep still under the pointer. While it moves over the board their order holds (statuses and
+ * texts still update; a card that changes column still moves), and comes up to date when it leaves
+ * or rests a moment. A press holds the whole board until it is let go, and a click counts only on
+ * the card it was pressed on.
+ */
+const HOLD_REST_MS = 3000
+const PRESS_MAX_MS = 1500
+let holdTimer = 0
+let pressTimer = 0
+/** The card a pointer was pressed on (null: outside any card); undefined when no press is under way. */
+let pressedCard: string | null | undefined
+const cardOf = (el: Element | null) => el?.closest<HTMLElement>('.card[data-key]')?.dataset.key ?? null
+
+function holdOrder(): void {
+  if (!state.held) state.held = orderOf(state)
+  clearTimeout(holdTimer)
+  holdTimer = window.setTimeout(releaseOrder, HOLD_REST_MS)
+}
+
+function releaseOrder(): void {
+  clearTimeout(holdTimer)
+  const held = state.held
+  if (!held) return
+  state.held = null
+  // Redraw only when the order really changed meanwhile.
+  if (orderOf(state).join('\n') !== held.join('\n')) paint()
+}
+
+function letGo(): void {
+  if (!pressed) return
+  pressed = false
+  clearTimeout(pressTimer)
+  // After the click that follows the release has been handled.
+  if (pendingRender) setTimeout(() => paint(), 0)
+}
+
+root.addEventListener('pointermove', (event) => {
+  // A finger has no hover: nothing to hold for.
+  if (event.pointerType !== 'touch' && !state.settings && !state.setup) holdOrder()
+})
+root.addEventListener('pointerleave', () => releaseOrder())
+root.addEventListener('pointerdown', (event) => {
+  pressedCard = cardOf(event.target as Element)
+  pressed = true
+  clearTimeout(pressTimer)
+  // A release outside the panel may never arrive: the board does not wait for it long.
+  pressTimer = window.setTimeout(letGo, PRESS_MAX_MS)
+})
+window.addEventListener('pointerup', letGo)
+window.addEventListener('pointercancel', letGo)
+window.addEventListener('blur', letGo)
+
 root.addEventListener('click', (event) => {
   const target = event.target as HTMLElement
+  // Pressed on one card and let go on another (a card moved under the pointer meanwhile): no click.
+  // A click from the keyboard (detail 0) has no press.
+  const was = pressedCard
+  pressedCard = undefined
+  if (event.detail > 0 && was !== undefined && cardOf(target) !== null && cardOf(target) !== was) return
   // A RAM chip sits inside the card's open button: its click opens or closes its note only.
   // The git chip, likewise, opens or closes the git preview under its card.
   const gitChip = target.closest<HTMLElement>('[data-git]')
@@ -1034,6 +1151,7 @@ root.addEventListener('input', (event) => {
   if (el?.dataset?.action === 'setup-search') {
     if (state.setup) state.setup = { ...state.setup, query: el.value }
     paint()
+    searchInside()
     return
   }
   if (el?.dataset?.action !== 'search') return

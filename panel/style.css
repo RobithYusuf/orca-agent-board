@@ -184,7 +184,7 @@ select, input[type="text"] {
   .col-done .card.is-compact .meta-text { grid-column: 6; }
   .col-done .card.is-compact .device { grid-column: 7; margin-left: 0; min-width: 0; overflow: hidden; white-space: nowrap; }
   .col-done .card.is-compact .ago, .col-done .card.is-compact .open-note { grid-column: 8; justify-self: end; }
-  .col-done .card.is-compact .expand, .col-done .card.is-compact .copy-ref { top: 2px; }
+  .col-done .card.is-compact .expand, .col-done .card.is-compact .copy-ref, .col-done .card.is-compact .pin-btn { top: 2px; }
 }
 /* Wider still, Done reads top to bottom in two columns, then three: the panel reads the number
    here and draws that many (`.done-col`). A row needs about 740px to keep its title readable. */
@@ -309,10 +309,24 @@ select, input[type="text"] {
 .card:hover .setup-btn, .setup-btn:focus-visible { opacity: 1; pointer-events: auto; }
 .setup-btn:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .setup-btn .icon { width: 12px; height: 12px; }
+/* Pin: left of the chevron while hovered (the time steps aside); a pinned card shows a small pin before its title. */
+.pin-btn {
+  position: absolute; top: 5px; right: 28px; display: grid; place-items: center; width: 20px; height: 20px;
+  border: 0; border-radius: calc(var(--radius) - 3px); background: transparent; color: var(--orca-muted-foreground);
+  opacity: 0; pointer-events: none;
+}
+.card:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; pointer-events: auto; }
+.pin-btn:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.pin-btn[aria-pressed="true"] { color: var(--orca-foreground); }
+.pin-btn .icon { width: 12px; height: 12px; }
+.card:not(.is-compact):is(:hover, :has(.pin-btn:focus-visible)) > .card-main > :is(.card-place, .card-top) > :is(.ago, .open-note) { visibility: hidden; }
+.pin-mark { display: inline-block; width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; color: var(--orca-foreground); opacity: .85; }
+.pin-mark .icon { display: block; width: 11px; height: 11px; }
 /* A finished card is too short for a second icon there: the button takes the time's place while shown. */
 .card.is-compact .copy-ref { top: 5px; right: 28px; }
-.card.is-compact .setup-btn { top: 5px; right: 50px; }
-.card.is-compact:has(.setup-btn:focus-visible) .card-top :is(.ago, .open-note) { visibility: hidden; }
+.card.is-compact .pin-btn { top: 5px; right: 50px; }
+.card.is-compact .setup-btn { top: 5px; right: 72px; }
+.card.is-compact:has(.setup-btn:focus-visible, .pin-btn:focus-visible) .card-top :is(.ago, .open-note) { visibility: hidden; }
 /* The copy button takes the corner of a compact card: its time, or its "Opening…"/"opened" note, steps aside. */
 .card.is-compact:hover .card-top :is(.ago, .open-note), .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) .card-top :is(.ago, .open-note),
 .col-done .card.is-compact:hover :is(.ago, .open-note), .col-done .card.is-compact:has(.copy-ref:focus-visible, .copy-ref.is-copied) :is(.ago, .open-note) { visibility: hidden; }
@@ -468,6 +482,9 @@ select, input[type="text"] {
 .status-pick .count { font-variant-numeric: tabular-nums; opacity: .75; }
 .status-pick:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .setup-search { margin: 0; }
+/* A file found by its text: the line the words stand in, the words marked. */
+.set-snippet { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.set-snippet mark { background: color-mix(in srgb, var(--orca-primary) 22%, transparent); color: var(--orca-foreground); border-radius: 2px; padding: 0 1px; }
 .fold-title { display: flex; align-items: center; gap: 4px; justify-self: stretch; border: 0; background: transparent; padding: 0; font-family: inherit; line-height: inherit; cursor: pointer; text-align: start; }
 .fold-title > .icon { width: 12px; height: 12px; flex: none; }
 .fold-title .count { margin-inline-start: 2px; }

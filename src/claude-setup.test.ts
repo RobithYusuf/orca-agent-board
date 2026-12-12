@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { deleteClaudeMemory, frontMatter, projectFolderName, readClaudeFile, readClaudeSetup, saveClaudeMemory, withoutPointer, type ClaudePlaces } from './claude-setup'
+import { deleteClaudeMemory, frontMatter, projectFolderName, readClaudeFile, readClaudeSetup, saveClaudeMemory, searchClaudeFiles, withoutPointer, type ClaudePlaces } from './claude-setup'
 
 const SECRET = 'sk-live-do-not-show-123'
 
@@ -142,4 +142,28 @@ test("MEMORY.md pointers: only the deleted file's lines go", () => {
   const index = '- [A](a.md) — one\n- [B](./b.md) — two\n- [Ab](ab.md) — three\nplain line'
   assert.deepEqual(withoutPointer(index, 'b.md'), { text: '- [A](a.md) — one\n- [Ab](ab.md) — three\nplain line', removed: 1 })
   assert.deepEqual(withoutPointer(index, 'a.md'), { text: '- [B](./b.md) — two\n- [Ab](ab.md) — three\nplain line', removed: 1 })
+})
+
+test('the filter of Memory and CLAUDE.md also finds words inside the files, with the line they stand in', async () => {
+  const { dir, places, main, worktree } = fixture()
+  try {
+    const memory = join(places.configDir, 'projects', projectFolderName(main), 'memory')
+    const long = `${'x '.repeat(80)}the Demo checkout at demo.pxp.io/dropin has a card field ${'y '.repeat(80)}`
+    put(join(memory, 'release.md'), `---\nname: release\ndescription: Released 0.24\n---\nTried it.\n${long}\n`)
+    const listed = await readClaudeSetup(worktree, places)
+    const release = listed.memory.find((m) => m.title === 'release')!
+    const hits = await searchClaudeFiles(worktree, 'memory', 'DEMO card', places)
+    assert.deepEqual(hits.map((h) => h.id), [release.id], 'any case; every word, anywhere in the file')
+    assert.ok(hits[0].snippet.startsWith('…') && hits[0].snippet.endsWith('…'), 'a long line is cut around the word')
+    assert.match(hits[0].snippet, /the Demo checkout at demo\.pxp\.io/)
+    assert.ok(hits[0].snippet.length <= 142)
+    assert.deepEqual(await searchClaudeFiles(worktree, 'memory', 'demo nowhere', places), [], 'a word missing: no hit')
+    assert.deepEqual((await searchClaudeFiles(worktree, 'memory', 'body', places)).map((h) => h.id), [listed.memory.find((m) => m.title === 'prefs')!.id])
+    assert.deepEqual(await searchClaudeFiles(worktree, 'memory', '   ', places), [])
+    const rules = await searchClaudeFiles(worktree, 'instructions', 'rules', places)
+    assert.deepEqual(rules.map((h) => h.id), listed.instructions.filter((f) => f.where.endsWith('feature/CLAUDE.md')).map((f) => f.id))
+    assert.equal(rules[0].snippet, '# Rules')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
